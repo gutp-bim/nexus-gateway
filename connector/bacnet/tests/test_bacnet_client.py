@@ -49,6 +49,35 @@ async def test_write_property_encodes_null_or_real(value):
     assert isinstance(args.args[3], Null if value is None else Real)
     assert args.kwargs["priority"] == 8
 
+@pytest.mark.parametrize("obj_id,value,expected", [
+    ("binaryOutput,1", 1.0, "active"),
+    ("binaryOutput,1", 0.0, "inactive"),
+    ("binaryValue,2", 1.0, "active"),
+    ("multiStateOutput,3", 2.0, 2),
+    ("analogOutput,37", 21.5, 21.5),
+])
+def test_encoded_write_value_survives_bacpypes_presentvalue_cast(obj_id, value, expected):
+    """bacpypes3's write_property casts the value with the object's presentValue
+    datatype before sending; a Real fails that cast for BinaryPV (#212)."""
+    from bacpypes3.primitivedata import ObjectType
+    from bacpypes3.vendor import get_vendor_info
+    from bacnet_connector.bacnet_client import _encode_write_value
+    from bacnet_connector.write_value import coerce_write_value
+    obj_type = obj_id.split(",")[0]
+    # The same lookup bacpypes3's write_property does before casting.
+    property_type = get_vendor_info(0).get_object_class(ObjectType(obj_type)).get_property_type("presentValue")
+    encoded = _encode_write_value(coerce_write_value(obj_id, value))
+    cast = encoded if isinstance(encoded, property_type) else property_type(encoded)
+    assert (str(cast) if isinstance(expected, str) else cast) == expected
+
+
+def test_real_fails_binary_cast_regression():
+    """Documents the #212 failure mode the encoding avoids."""
+    from bacpypes3.basetypes import BinaryPV
+    from bacpypes3.primitivedata import Real
+    with pytest.raises(TypeError):
+        BinaryPV(Real(1.0))
+
 @pytest.mark.asyncio
 async def test_release_changes_real_bacpypes_priority_array():
     """Use BACpypes' commandable object, including arbitration and relinquishDefault."""

@@ -182,7 +182,7 @@ class Bacpypes3Client(BACnetClient):
         device_id: int,
         obj_id: str,
         prop_id: str,
-        value: float | None,
+        value: float | int | None,
         priority: int,
     ) -> None:
         try:
@@ -190,7 +190,7 @@ class Bacpypes3Client(BACnetClient):
                 address,
                 obj_id,
                 prop_id,
-                Null(()) if value is None else Real(value),
+                _encode_write_value(value),
                 priority=priority,
             )
         except ErrorRejectAbortNack as exc:
@@ -203,3 +203,14 @@ class Bacpypes3Client(BACnetClient):
             await asyncio.gather(*self._cov_tasks.values(), return_exceptions=True)
         self._cov_tasks.clear()
         self._app.close()
+
+
+def _encode_write_value(value: float | int | None) -> Null | Real | int:
+    """Null releases; an int (from coerce_write_value) is left for bacpypes3 to
+    cast to the property's datatype (BinaryPV, Unsigned, Integer); a float is
+    sent as Real (#212)."""
+    if value is None:
+        return Null(())
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return Real(value)

@@ -10,6 +10,7 @@ import logging
 from bacnet_connector.command import ControlCommand, WriteReply
 from bacnet_connector.config import Config
 from bacnet_connector.connector import BACnetClient
+from bacnet_connector.write_value import WriteValueError, coerce_write_value
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,14 @@ class WriteHandler:
 
         priority = cmd.priority if cmd.priority > 0 else self._cfg.default_write_priority
 
+        # Validate before sending so an unencodable value is reported as the
+        # caller's error, not a device_error with no BACnet code (#212).
+        try:
+            value = coerce_write_value(cmd.local_id, None if cmd.release else cmd.value)
+        except WriteValueError as exc:
+            logger.warning("bacnet: rejected write control_id=%s: %s", cmd.control_id, exc)
+            return WriteReply(success=False, response="bad_request")
+
         try:
             await asyncio.wait_for(
                 self._bacnet.write_property(
@@ -70,7 +79,7 @@ class WriteHandler:
                     self._cfg.bacnet_device_id,
                     cmd.local_id,
                     "presentValue",
-                    None if cmd.release else cmd.value,
+                    value,
                     priority,
                 ),
                 timeout=self._cfg.write_timeout,
