@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from datetime import datetime
 from typing import Any, Callable, Awaitable
 from unittest.mock import AsyncMock
 
@@ -96,7 +98,33 @@ async def test_poll_publishes_event_for_each_point():
     assert all(b["connector_id"] == "test-conn" for b in bodies)
     # No clock configuration preserves the original wire shape and UTC format.
     assert all("attributes" not in b for b in bodies)
-    assert all(b["timestamp"].endswith("Z") and "." not in b["timestamp"] for b in bodies)
+    # RFC3339 UTC with microseconds (#226): sub-second polls must not collide.
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", b["timestamp"]) for b in bodies)
+
+
+@pytest.mark.asyncio
+async def test_unclocked_polls_within_one_second_get_distinct_increasing_timestamps():
+    """Two polls of the same point inside one second keep distinct times (#226)."""
+    points = [PointConfig(local_id="analogInput,0", device_ref="dev-1", unit="degC")]
+    bacnet = MockBACnetClient(poll_results=[("analogInput,0", 21.5, None)])
+    js = MockJetStream()
+    conn = Connector(make_config(points), bacnet, js)
+
+    await conn._poll_all()
+    await asyncio.sleep(0.01)
+    await conn._poll_all()
+
+    stamps = [json.loads(data)["timestamp"] for _, data in js.published]
+    assert len(stamps) == 2
+    parsed = [datetime.fromisoformat(t.replace("Z", "+00:00")) for t in stamps]
+    assert parsed[0] < parsed[1]
+    assert (parsed[1] - parsed[0]).total_seconds() < 1
+
+
+def test_make_event_default_timestamp_has_microseconds():
+    stamp = json.loads(make_event("c1", "analogInput,0", "dev-1", 1.0, "", "Good"))["timestamp"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", stamp)
+    assert datetime.fromisoformat(stamp.replace("Z", "+00:00")).tzinfo is not None
 
 
 class ChunkRecordingClient(BACnetClient):

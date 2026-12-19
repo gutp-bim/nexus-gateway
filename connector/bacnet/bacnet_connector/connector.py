@@ -9,14 +9,13 @@ import contextlib
 import logging
 import math
 import time
-from datetime import datetime, timezone
 from typing import Any, Callable, Awaitable
 
 import nats
 from nats.js import JetStreamContext
 
 from bacnet_connector.config import Config, PointConfig, ClockConfig
-from bacnet_connector.event import make_event, bacnet_quality
+from bacnet_connector.event import make_event, bacnet_quality, utc_now_rfc3339
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +169,9 @@ class Connector:
                     self._cfg.bacnet_device_id,
                     chunk,
                 )
+                # Stamp the acquisition instant once per chunk, as the clocked
+                # path does, rather than each publish's later wall-clock time.
+                observed_at = utc_now_rfc3339()
             except Exception as exc:
                 logger.warning(
                     "bacnet: poll chunk [%d:%d] failed: %s",
@@ -189,7 +191,7 @@ class Connector:
                     # persistently-bad point does not flood the logs; still skip.
                     self._warn_bad_value(pt.local_id, status)
                     continue
-                await self._publish(pt, value, bacnet_quality(status))
+                await self._publish(pt, value, bacnet_quality(status), timestamp=observed_at)
 
         # A cycle is healthy if any chunk read succeeded this pass.
         self._healthy = any_success
@@ -228,7 +230,7 @@ class Connector:
         Equality is observational evidence only: a reset and return to the same
         value between reads is undetectable without Testbed's step fence.
         """
-        started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        started_at = utc_now_rfc3339()
         samples: dict[str, list[float | None]] = {c.clock_id: [] for c in self._cfg.clocks}
 
         async def boundary() -> None:
@@ -256,7 +258,7 @@ class Connector:
                 ), timeout=self._cfg.read_timeout)
                 # Preserve the acquisition instant: rounding down to seconds can
                 # put this timestamp before the start of a fractional-second poll.
-                observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                observed_at = utc_now_rfc3339()
                 for obj_id, value, status in rows:
                     if obj_id not in chunk_ids:
                         continue
@@ -269,7 +271,7 @@ class Connector:
                 logger.warning("bacnet: clocked poll chunk [%d:%d] failed: %s", start, start + len(points), exc)
             await boundary()
 
-        ended_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        ended_at = utc_now_rfc3339()
         attributes = {}
         for c in self._cfg.clocks:
             values = samples[c.clock_id]
