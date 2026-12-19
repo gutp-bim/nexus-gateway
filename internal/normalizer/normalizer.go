@@ -181,6 +181,11 @@ func (s jetstreamSource) Fetch(max int, maxWait time.Duration) iter.Seq[EventMsg
 	}
 }
 
+// fallbackTimestampLayout keeps sub-second precision for receive-time fills,
+// fixed at microseconds to match the connectors and the downstream telemetry
+// id ({pointId}.{unix µs}); seconds would merge observations (#226).
+const fallbackTimestampLayout = "2006-01-02T15:04:05.000000Z07:00"
+
 // Normalize maps a raw Common Event payload to a TelemetryFrame.
 // It is a pure function: no I/O, no state. The consume loop calls it and
 // acts on the returned Outcome (ack, term, or nak).
@@ -197,7 +202,7 @@ func Normalize(data []byte, resolver pointlist.Resolver, gatewayID string) (*pb.
 	}
 	ts := evt.Timestamp
 	if ts == "" {
-		ts = time.Now().UTC().Format(time.RFC3339)
+		ts = time.Now().UTC().Format(fallbackTimestampLayout)
 	}
 	// Unit and quality unification: ride in attributes (additive, merged into
 	// the validated telemetry data object downstream). "Good" is the implied

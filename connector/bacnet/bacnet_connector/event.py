@@ -9,6 +9,15 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 
+def utc_now_rfc3339() -> str:
+    """Current UTC time as RFC3339 with microseconds and a ``Z`` suffix.
+
+    Second precision would collapse sub-second observations of the same point
+    onto one timestamp (and so one downstream id), dropping data (#226).
+    """
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 @dataclass
 class CommonEvent:
     protocol: str
@@ -40,7 +49,7 @@ def make_event(
         value=value,
         unit=unit,
         quality=quality,
-        timestamp=timestamp or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        timestamp=timestamp or utc_now_rfc3339(),
         attributes=attributes,
     )
     body = asdict(evt)

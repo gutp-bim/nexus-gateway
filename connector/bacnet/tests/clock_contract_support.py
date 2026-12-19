@@ -148,7 +148,7 @@ async def generate(bundle):
         cases.append({"name": name, "expectedQuality": expected,
                       "events": events, "acquisition": acquisition})
 
-    with patch("bacnet_connector.connector.datetime", AcquisitionTime):
+    with patch("bacnet_connector.event.datetime", AcquisitionTime):
         for name, samples, expected, options in [
             ("stable fractional", [120.5] * 3, "stable_unfenced", {}),
             ("advance at first chunk boundary", [120.5, 180, 180], "changed", {}),

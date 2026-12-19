@@ -54,9 +54,10 @@ func TestNormalize_MissingTimestampFilled(t *testing.T) {
 	assert.Equal(t, normalizer.OutcomeOK, out)
 	require.NotNil(t, frame)
 	assert.NotEmpty(t, frame.Timestamp, "timestamp must be filled in when absent from event")
-	// Verify it parses as RFC3339
+	// RFC3339 UTC with microseconds, so sub-second fills stay distinct (#226).
 	_, err := time.Parse(time.RFC3339, frame.Timestamp)
 	assert.NoError(t, err)
+	assert.Regexp(t, `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$`, frame.Timestamp)
 }
 
 func TestNormalize_UnknownLocalID_ReturnsMiss(t *testing.T) {

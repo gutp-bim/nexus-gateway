@@ -76,7 +76,7 @@ async def test_timestamp_is_captured_at_equipment_read_before_delayed_publicatio
         def now(tz):
             return datetime(2026, 1, 2, 3, 4, 5, 500, tzinfo=timezone.utc)
 
-    monkeypatch.setattr("bacnet_connector.connector.datetime", AcquisitionTime)
+    monkeypatch.setattr("bacnet_connector.event.datetime", AcquisitionTime)
     _, events, _ = await poll([120] * 3)
     assert all(e["timestamp"] == "2026-01-02T03:04:05.000500Z" for e in events)
 
