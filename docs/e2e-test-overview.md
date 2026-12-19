@@ -48,14 +48,22 @@ docker compose up -d   # or with --profile bacnet / --profile opcua
 | `TestE2E_BacnetControl` | `E2E_NATS_URL` | BACnet write command dispatched via NATS → connector ACKs → idempotent re-send |
 | `TestE2E_OpcUAControl` | `E2E_NATS_URL` | OPC-UA write command dispatched via NATS → connector ACKs → idempotent re-send |
 
-**CI status:** `TestE2E_OpcUATelemetry` is the automated **MVP gate** — the
-`e2e-opcua` job runs on every push/PR and asserts not just EVENTS-stream arrival
-but also that the gateway's `/metrics` shows `storefwd_written_total`/
-`storefwd_sent_total > 0` (the frame reached mock Building OS). It scrapes the
-admin API at `E2E_ADMIN_URL`, defaulting to `http://localhost:18080` when unset.
-The `e2e-bacnet` job is **manual-only** (`workflow_dispatch`) because BACnet
-needs host networking for Who-Is/I-Am broadcast and is flaky on hosted runners
-(MVP+1, not a gate). See `.github/workflows/ci.yml`.
+**CI status:** neither E2E job is a push/PR gate. `e2e-opcua`
+(`TestE2E_OpcUATelemetry`) and `e2e-bacnet` (`TestE2E_BacnetTelemetry`) run
+**nightly** (`schedule`, 03:00 JST) and on demand (`workflow_dispatch`); see
+`.github/workflows/ci.yml`. They build the sibling simulators (pinned to a
+commit in `ci.yml`) and take several minutes, which is why they stay off the
+PR path. `e2e-opcua` asserts not just EVENTS-stream arrival but also that the
+gateway's `/metrics` shows `storefwd_written_total`/`storefwd_sent_total > 0`
+(the frame reached mock Building OS). It scrapes the admin API at
+`E2E_ADMIN_URL`, defaulting to `http://localhost:18080` when unset. BACnet
+needs host networking for Who-Is/I-Am broadcast.
+
+What does run on every push/PR: `ci.yml`'s `go` job (build, the BACnet
+connector's pytest, `go test -race ./...`), `compose` (`make compose-check`)
+and `admin-ui`, plus the path-filtered `quickstart-smoke.yml` (stack boot,
+token grant, Admin API 200). There is no MQTT E2E job; MQTT is covered by unit
+tests and `integration/mqttsync_test.go`.
 
 Run:
 
