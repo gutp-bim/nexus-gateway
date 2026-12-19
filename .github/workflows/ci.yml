@@ -4,7 +4,12 @@ on:
   push:
     branches: [master]
   pull_request:
-  workflow_dispatch: # manual trigger for MVP+1 jobs (e.g. e2e-bacnet)
+  workflow_dispatch: # manual trigger for the E2E jobs (e2e-opcua, e2e-bacnet)
+  schedule:
+    # Nightly E2E at 03:00 JST. The E2E jobs are not a PR gate (slow, and need
+    # the sibling simulators); running them nightly keeps a break visible
+    # instead of waiting for someone to dispatch them by hand (#166, #230).
+    - cron: "0 18 * * *"
 
 permissions:
   contents: read
@@ -70,8 +75,8 @@ jobs:
     name: E2E — OPC-UA telemetry (#39)
     # Requires the sibling opcua-sim-gateway repo and a docker-compose stack;
     # slow and only exercises the OPC-UA path already covered by unit tests,
-    # so it is not an automatic PR/push gate. Run on demand only.
-    if: github.event_name == 'workflow_dispatch'
+    # so it is not an automatic PR/push gate. Runs nightly and on demand.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -153,8 +158,8 @@ jobs:
   e2e-bacnet:
     name: E2E — BACnet telemetry (#40)
     # BACnet is MVP+1 (needs host networking for Who-Is/I-Am broadcast and is
-    # flaky on hosted runners), so it is NOT an MVP gate. Run on demand only.
-    if: github.event_name == 'workflow_dispatch'
+    # flaky on hosted runners), so it is NOT an MVP gate. Runs nightly and on demand.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
