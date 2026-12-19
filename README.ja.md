@@ -60,7 +60,7 @@ subscribe() → Stream[Telemetry]
 write(cmd)  → Result
 ```
 
-下回りには実績ある各プロトコル別 OSS を用います: **Eclipse Milo**(OPC-UA)、
+下回りには実績ある各プロトコル別 OSS を用います: **gopcua**(OPC-UA)、
 **BACpypes3**(BACnet)、**Eclipse Paho**(MQTT)。
 
 ---
@@ -113,7 +113,7 @@ write(cmd)  → Result
 
 ## 特徴
 
-- **プロトコルコネクタ** — BACnet(Python/BACpypes3)、OPC-UA(Java/Eclipse Milo)、
+- **プロトコルコネクタ** — BACnet(Python/BACpypes3)、OPC-UA(Go/gopcua)、
   MQTT(Go/Paho)、加えて smoke 用のゼロ依存 `sim` コネクタ。各々が Building OS の
   ドメインモデルを持たない独立コンテナ。
 - **Telemetry + 制御** を 1 ゲートウェイで提供。アップリンクストリーミングと書込経路

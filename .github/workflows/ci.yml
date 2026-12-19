@@ -72,27 +72,12 @@ jobs:
           bash -n scripts/soak-record.sh
 
   e2e-opcua:
-    name: E2E — OPC-UA telemetry & control (#39, ${{ matrix.impl }})
+    name: E2E — OPC-UA telemetry & control (#39)
     # Requires the sibling opcua-sim-gateway repo and a docker-compose stack;
     # slow and only exercises the OPC-UA path already covered by unit tests,
     # so it is not an automatic PR/push gate. Runs nightly and on demand.
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both implementations of the connector run the same E2E until the
-        # Java one is removed (ADR-0011).
-        include:
-          - impl: java
-            context: connector/opcua
-            dockerfile: Dockerfile
-          - impl: go
-            context: .
-            dockerfile: connector/opcua/go.Dockerfile
-    env:
-      OPCUA_CONNECTOR_CONTEXT: ${{ matrix.context }}
-      OPCUA_CONNECTOR_DOCKERFILE: ${{ matrix.dockerfile }}
     defaults:
       run:
         working-directory: nexus-gateway

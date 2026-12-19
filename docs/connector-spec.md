@@ -412,7 +412,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 | `OPCUA_IDENTITY` | `username` if `OPCUA_USERNAME` is set, else `anonymous` | User identity token: `anonymous`, `username` or `x509`. |
 | `OPCUA_USERNAME` / `OPCUA_PASSWORD` | _(empty)_ | Credentials for the `username` identity; both or neither. |
 | `OPCUA_CLIENT_CERT_FILE` / `OPCUA_CLIENT_KEY_FILE` | _(empty)_ | Client application certificate (PEM or DER) and RSA private key (PEM, PKCS#8 or PKCS#1). Required for any policy other than `None` and for the `x509` identity, which presents the same certificate. The certificate's URI SAN is sent as the application URI. |
-| `OPCUA_TRUSTED_SERVER_CERT_FILE` | _(empty)_ | Go connector only (ADR-0011). PEM file of the server certificate, or of the CA that issued it. With a policy other than `None`, the server's certificate must match it exactly or chain to it, or the connector refuses to connect. When empty, the server certificate is not verified and a warning is logged — the same as the Java connector, which accepted any server certificate. |
+| `OPCUA_TRUSTED_SERVER_CERT_FILE` | _(empty)_ | PEM file of the server certificate, or of the CA that issued it. With a policy other than `None`, the server's certificate must match it exactly or chain to it, or the connector refuses to connect. When empty, the server certificate is not verified and a warning is logged — the same as the former Java connector, which accepted any server certificate. |
 
 **MQTT connector:**
 
@@ -522,8 +522,8 @@ A write sends the value as the variable's own DataType (Boolean, the integer
 types, Float or Double) — read from its `DataType` attribute, or from the
 current value when that is not a built-in type. A value the type cannot hold
 (e.g. `2` for a Boolean, `1.5` for an Int32, out of range) is answered with
-`bad_request` and nothing is written. The Java connector always wrote a
-`Double`, which servers reject with `Bad_TypeMismatch` on non-Double variables.
+`bad_request` and nothing is written. (The former Java connector always wrote
+a `Double`, which servers reject with `Bad_TypeMismatch` on non-Double variables.)
 
 ### 6.3 MQTT point config (per element of `MQTT_POINTS`)
 

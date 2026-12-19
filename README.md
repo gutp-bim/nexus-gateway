@@ -62,7 +62,7 @@ subscribe() → Stream[Telemetry]
 write(cmd)  → Result
 ```
 
-with the proven per-protocol OSS stacks underneath: **Eclipse Milo** (OPC-UA),
+with the proven per-protocol OSS stacks underneath: **gopcua** (OPC-UA),
 **BACpypes3** (BACnet), **Eclipse Paho** (MQTT).
 
 ---
@@ -115,8 +115,8 @@ with the proven per-protocol OSS stacks underneath: **Eclipse Milo** (OPC-UA),
 
 ## Features
 
-- **Protocol connectors** — BACnet (Python/BACpypes3), OPC-UA (Java/Eclipse
-  Milo), MQTT (Go/Paho), plus a zero-dependency `sim` connector for smoke tests.
+- **Protocol connectors** — BACnet (Python/BACpypes3), OPC-UA (Go/gopcua),
+  MQTT (Go/Paho), plus a zero-dependency `sim` connector for smoke tests.
   Each is an isolated container holding no Building-OS domain model.
 - **Telemetry + control** in one gateway: uplink streaming and a write path
   (BACnet WriteProperty, OPC-UA Write/Method, MQTT publish).
