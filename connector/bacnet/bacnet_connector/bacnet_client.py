@@ -55,6 +55,12 @@ class Bacpypes3Client(BACnetClient):
             vendorIdentifier=999,
             maxApduLengthAccepted=1476,
             segmentationSupported="noSegmentation",
+            # bacpypes3 >= 0.2 reads these from the local device object and no
+            # longer falls back when they are None, so every confirmed request
+            # failed with a TypeError in ClientSSM. Values match the SAP defaults.
+            apduTimeout=3000,
+            apduSegmentTimeout=1500,
+            numberOfApduRetries=3,
         )
         net = NetworkPortObject(
             local_address,
