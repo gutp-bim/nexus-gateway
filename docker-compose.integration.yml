@@ -70,8 +70,11 @@ services:
 
   opcua-connector:
     profiles: ["opcua", "opcua-remote"]
+    # Java (default) or Go (ADR-0011) implementation, same env contract:
+    #   OPCUA_CONNECTOR_CONTEXT=. OPCUA_CONNECTOR_DOCKERFILE=connector/opcua/go.Dockerfile
     build:
-      context: connector/opcua
+      context: ${OPCUA_CONNECTOR_CONTEXT:-connector/opcua}
+      dockerfile: ${OPCUA_CONNECTOR_DOCKERFILE:-Dockerfile}
     environment:
       - CONNECTOR_ID=opcua-01
       - NATS_URL=nats://nats:4222

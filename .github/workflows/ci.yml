@@ -72,12 +72,27 @@ jobs:
           bash -n scripts/soak-record.sh
 
   e2e-opcua:
-    name: E2E — OPC-UA telemetry (#39)
+    name: E2E — OPC-UA telemetry & control (#39, ${{ matrix.impl }})
     # Requires the sibling opcua-sim-gateway repo and a docker-compose stack;
     # slow and only exercises the OPC-UA path already covered by unit tests,
     # so it is not an automatic PR/push gate. Runs nightly and on demand.
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both implementations of the connector run the same E2E until the
+        # Java one is removed (ADR-0011).
+        include:
+          - impl: java
+            context: connector/opcua
+            dockerfile: Dockerfile
+          - impl: go
+            context: .
+            dockerfile: connector/opcua/go.Dockerfile
+    env:
+      OPCUA_CONNECTOR_CONTEXT: ${{ matrix.context }}
+      OPCUA_CONNECTOR_DOCKERFILE: ${{ matrix.dockerfile }}
     defaults:
       run:
         working-directory: nexus-gateway
@@ -126,7 +141,7 @@ jobs:
                 | grep -q running; do sleep 3; done
           '
 
-      - name: Run OPC-UA E2E test
+      - name: Run OPC-UA E2E tests
         env:
           E2E_NATS_URL: nats://localhost:14222
           # Gateway Admin API: the test scrapes /metrics (unauthenticated) to assert
@@ -134,7 +149,7 @@ jobs:
           E2E_ADMIN_URL: http://localhost:18080
         run: |
           go test ./integration/... \
-            -run TestE2E_OpcUATelemetry \
+            -run 'TestE2E_OpcUA(Telemetry|Control)$' \
             -v -timeout 240s
 
       - name: Dump logs on failure
