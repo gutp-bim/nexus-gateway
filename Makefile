@@ -75,14 +75,14 @@ e2e-opcua: e2e-up-opcua
 	  -v $(ROOT):/workspace -w /workspace \
 	  -e E2E_NATS_URL=nats://localhost:14222 \
 	  -e E2E_ADMIN_URL=http://localhost:18080 \
-	  golang:1.25-alpine \
+	  golang:1.26-alpine \
 	  go test ./integration/... -run 'TestE2E_(OpcUATelemetry|OpcUAControl)' -v -timeout 120s
 
 e2e-bacnet: e2e-up-bacnet
 	docker run --rm --network host \
 	  -v $(ROOT):/workspace -w /workspace \
 	  -e E2E_NATS_URL=nats://localhost:14222 \
-	  golang:1.25-alpine \
+	  golang:1.26-alpine \
 	  go test ./integration/... -run 'TestE2E_(BacnetTelemetry|BacnetControl)' -v -timeout 120s
 
 e2e-both: e2e-up-both
@@ -90,7 +90,7 @@ e2e-both: e2e-up-both
 	  -v $(ROOT):/workspace -w /workspace \
 	  -e E2E_NATS_URL=nats://localhost:14222 \
 	  -e E2E_ADMIN_URL=http://localhost:18080 \
-	  golang:1.25-alpine \
+	  golang:1.26-alpine \
 	  go test ./integration/... \
 	  -run 'TestE2E_(OpcUATelemetry|BacnetTelemetry|OpcUAControl|BacnetControl)' \
 	  -v -timeout 180s
