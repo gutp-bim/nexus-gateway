@@ -407,6 +407,12 @@ The gateway passes these through from the connector registration. Protocol-speci
 | `OPCUA_POLL_INTERVAL` | `60` | Seconds between periodic re-polls, run alongside the change-driven subscription as the freshness floor (§3.6, #110). |
 | `OPCUA_DEVICE_REF` | `opcua-server` | Device reference echoed in emitted events. |
 | `OPCUA_WRITE_TIMEOUT` | `10` | Device write timeout in seconds. |
+| `OPCUA_SECURITY_POLICY` | `None` | Secure-channel policy: `None`, `Basic128Rsa15`, `Basic256`, `Basic256Sha256` (case-insensitive). The connector picks the server endpoint offering exactly this policy and mode, and fails at start-up if there is none. |
+| `OPCUA_SECURITY_MODE` | `SignAndEncrypt` with a policy, else `None` | `None`, `Sign` or `SignAndEncrypt`. Setting a mode without a policy, or `None` with a policy, is a configuration error. |
+| `OPCUA_IDENTITY` | `username` if `OPCUA_USERNAME` is set, else `anonymous` | User identity token: `anonymous`, `username` or `x509`. |
+| `OPCUA_USERNAME` / `OPCUA_PASSWORD` | _(empty)_ | Credentials for the `username` identity; both or neither. |
+| `OPCUA_CLIENT_CERT_FILE` / `OPCUA_CLIENT_KEY_FILE` | _(empty)_ | Client application certificate (PEM or DER) and RSA private key (PEM, PKCS#8 or PKCS#1). Required for any policy other than `None` and for the `x509` identity, which presents the same certificate. The certificate's URI SAN is sent as the application URI. |
+| `OPCUA_TRUSTED_SERVER_CERT_FILE` | _(empty)_ | Go connector only (ADR-0011). PEM file of the server certificate, or of the CA that issued it. With a policy other than `None`, the server's certificate must match it exactly or chain to it, or the connector refuses to connect. When empty, the server certificate is not verified and a warning is logged — the same as the Java connector, which accepted any server certificate. |
 
 **MQTT connector:**
 
@@ -498,14 +504,26 @@ The point list tells a connector which data points to poll and how to address th
 
 ```json
 {
-  "local_id":   "ns=2;s=Temperature",
-  "device_ref": "opcua-device-01",
-  "unit":       "degC",
-  "writable":   false
+  "local_id":       "ns=2;s=Temperature",
+  "device_ref":     "opcua-device-01",
+  "unit":           "degC",
+  "writable":       false,
+  "method_node_id": ""
 }
 ```
 
-`local_id` is the OPC-UA NodeId string as returned by the Browse service.
+`local_id` is the OPC-UA NodeId string as returned by the Browse service; it
+must parse as a NodeId and be unique in the list. `device_ref` defaults to
+`OPCUA_DEVICE_REF`. For a writable point, `method_node_id` (optional) names a
+Method to call on the `local_id` object with the value as a single `Double`
+argument instead of writing the Value attribute.
+
+A write sends the value as the variable's own DataType (Boolean, the integer
+types, Float or Double) — read from its `DataType` attribute, or from the
+current value when that is not a built-in type. A value the type cannot hold
+(e.g. `2` for a Boolean, `1.5` for an Int32, out of range) is answered with
+`bad_request` and nothing is written. The Java connector always wrote a
+`Double`, which servers reject with `Bad_TypeMismatch` on non-Double variables.
 
 ### 6.3 MQTT point config (per element of `MQTT_POINTS`)
 

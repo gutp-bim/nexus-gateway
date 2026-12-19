@@ -29,6 +29,7 @@ gopcua v0.9.5 covers what the connector uses today. Checked against its source:
 | Read with source timestamps | `Client.Read` |
 | Subscription with monitored items | `Client.Subscribe`, `Subscription.Monitor` |
 | Write | `Client.Write` |
+| Method call for points with `method_node_id` | `Client.Call` |
 | Session-state tracking for health | connection state callback and channel (`ConnState`), `AutoReconnect` |
 
 ## Acceptance gate
@@ -45,4 +46,17 @@ The Go connector replaces the Java one only when:
 - One toolchain fewer. CI, the Dockerfiles and Dependabot lose Gradle and the JDK, and the connector image shrinks from a JRE base to a static Go binary.
 - `connector/sdk` changes reach the OPC-UA connector automatically and are tested in the same `go test` run.
 - **Risk: library maturity.** Milo is the Eclipse reference-grade OPC-UA stack; gopcua is pre-1.0. Gate item 3 and the E2E are the mitigation. If a needed server or security combination fails on gopcua, the fallback is to migrate to Milo 1.x in Java instead, with a Java CI job added. That is the same cost as staying on Java.
-- **To decide during implementation:** server certificate validation. The Java connector configures no certificate validator and relies on Milo's default. The Go connector should state its policy explicitly (for example, a trust list via an env var, with an opt-in to accept any certificate for development) rather than inherit a library default. This is an addition to the env contract, documented in `docs/connector-spec.md`.
+- **Decided during implementation:** server certificate validation. The Java connector configures no certificate validator, so Milo 0.6's default `ClientCertificateValidator.InsecureValidator` accepts any server certificate. The Go connector adds `OPCUA_TRUSTED_SERVER_CERT_FILE` (a PEM server certificate or issuing CA). When it is set, a server whose certificate neither matches it nor chains to it is refused. When it is empty, the Go connector keeps the Java behaviour, so swapping the image changes nothing, and logs a warning on every secured connect. This is an addition to the env contract, documented in `docs/connector-spec.md`.
+
+## Implementation status
+
+The Go connector is `cmd/opcua-connector` + `connector/opcua/*.go`, built by `connector/opcua/go.Dockerfile`. `docker-compose.integration.yml` builds either image (`OPCUA_CONNECTOR_CONTEXT`, `OPCUA_CONNECTOR_DOCKERFILE`), and `e2e-opcua` runs a `java`/`go` matrix. Gate status as of 2026-12-19:
+
+1. Done: the E2E has been green since #230 was fixed (#238).
+2. Passed locally with both images: `TestE2E_OpcUATelemetry` (8/8 points, store-and-forward reached mock Building OS) and `TestE2E_OpcUAControl`. The CI matrix confirms it on the next nightly run.
+3. Passed against an asyncua 2.2 server that offers only Basic256Sha256 + SignAndEncrypt and refuses anonymous users. Username identity and X.509 identity both connect, read and write. A wrong password, an anonymous session and a server certificate that does not match `OPCUA_TRUSTED_SERVER_CERT_FILE` are refused. gopcua's own server supports only anonymous identity, so this check ran by hand and is not in CI. The in-process gopcua tests in `connector/opcua` cover Basic256Sha256 + SignAndEncrypt with an anonymous identity, plus certificate pinning.
+4. Done: config/security, connector and write-handler behaviour are ported to `config_test.go` and `connector_test.go`, and the client is tested against an in-process gopcua server (`gopcua_test.go`). The #229 non-numeric tests are dropped.
+
+One behaviour changes on purpose: a write is sent as the variable's DataType rather than always as a `Double`. Against the simulator the Java connector's Boolean and Int32 writes fail with `Bad_TypeMismatch`, and the Go connector's succeed. A value the type cannot hold is answered `bad_request`.
+
+Event timestamps gain microsecond precision (Java emitted whole seconds), matching the BACnet connector (#226).
