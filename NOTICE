@@ -28,32 +28,11 @@ Copyright 2021-2023 The NATS Authors
 License: Apache-2.0
 
 --------------------------------------------------------------------------------
-Eclipse Milo — OPC UA implementation for Java (sdk-client, stack-client)
-https://github.com/eclipse/milo
-Copyright 2016-2024 Eclipse Foundation
-License: Eclipse Public License 2.0 (with Secondary License Apache-2.0)
-
-jnats — Java client for NATS
-https://github.com/nats-io/nats.java
-Copyright 2015-2023 The NATS Authors
-License: Apache-2.0
-
-Jackson Databind — JSON library for Java
-https://github.com/FasterXML/jackson-databind
-Copyright 2012-2024 FasterXML
-License: Apache-2.0
-
-SLF4J API
-https://www.slf4j.org
-Copyright 1999-2022 QOS.ch
+gopcua — OPC UA implementation for Go
+https://github.com/gopcua/opcua
+Copyright 2018-2025 The gopcua authors
 License: MIT
 
-Logback Classic
-https://logback.qos.ch
-Copyright 1999-2024 QOS.ch
-License: EPL-1.0 / LGPL-2.1
-
---------------------------------------------------------------------------------
 Eclipse Paho MQTT Go Client
 https://github.com/eclipse/paho.golang
 Copyright 2021 Eclipse Foundation
@@ -86,7 +65,7 @@ License: BSD-3-Clause
 
 --------------------------------------------------------------------------------
 Note on Eclipse Public License 2.0 (EPL-2.0) / Apache-2.0 compatibility:
-EPL-2.0 libraries (Eclipse Milo, Eclipse Paho) are distributed with the
+EPL-2.0 libraries (Eclipse Paho) are distributed with the
 "Secondary License" option, which explicitly permits combination with
 Apache-2.0 licensed works.  See https://www.eclipse.org/legal/epl-2.0/
 for details.

@@ -1,6 +1,6 @@
 # OPC-UA Connector moves from Java (Eclipse Milo) to Go (gopcua)
 
-**Status:** accepted — 2026-12-19
+**Status:** accepted — 2026-12-19. Implemented: Go connector in #240; the Java connector and its Gradle build were removed in #241, which closes #229.
 
 `connector/opcua` is the only part of nexus-gateway not written in Go. The gateway, the MQTT and sim connectors and the shared connector SDK (`connector/sdk`: dedup, health, metrics, wire format) are Go; the BACnet connector is Python because of bacpypes3. The OPC-UA connector is about 1,300 lines of Java in 14 files (plus about 960 lines of tests). It is built with Gradle on JDK 21 and runs on a JRE image. It re-implements in Java what the Go connectors take from `connector/sdk`: the Common Event shape, write command and reply handling, and the health endpoint.
 
@@ -50,7 +50,7 @@ The Go connector replaces the Java one only when:
 
 ## Implementation status
 
-The Go connector is `cmd/opcua-connector` + `connector/opcua/*.go`, built by `connector/opcua/go.Dockerfile`. `docker-compose.integration.yml` builds either image (`OPCUA_CONNECTOR_CONTEXT`, `OPCUA_CONNECTOR_DOCKERFILE`), and `e2e-opcua` runs a `java`/`go` matrix. Gate status as of 2026-12-19:
+The Go connector is `cmd/opcua-connector` + `connector/opcua/*.go`, built by `connector/opcua/Dockerfile`. While both implementations existed (#240), `docker-compose.integration.yml` could build either image and `e2e-opcua` ran a `java`/`go` matrix; both passed in CI (run 50465370421) before the Java connector was removed. Gate status as of 2026-12-19:
 
 1. Done: the E2E has been green since #230 was fixed (#238).
 2. Passed locally with both images: `TestE2E_OpcUATelemetry` (8/8 points, store-and-forward reached mock Building OS) and `TestE2E_OpcUAControl`. The CI matrix confirms it on the next nightly run.

@@ -1,26 +1,20 @@
-FROM gradle:8.14-jdk21-alpine AS build
+# OPC-UA connector (Go, ADR-0011). Build from the repository root:
+#   docker build -f connector/opcua/Dockerfile .
+FROM golang:1.26-alpine AS build
 
-WORKDIR /build
+WORKDIR /src
 
-# Cache dependencies separately from source
-COPY settings.gradle.kts build.gradle.kts ./
-RUN gradle dependencies --no-daemon -q 2>/dev/null || true
+COPY go.mod go.sum ./
+RUN go mod download
 
-COPY src/ src/
-RUN gradle installDist --no-daemon
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /opcua-connector ./cmd/opcua-connector
 
-FROM eclipse-temurin:21-jre-alpine
+FROM gcr.io/distroless/static-debian12:nonroot
 
-WORKDIR /app
+COPY --from=build /opcua-connector /opcua-connector
 
-COPY --from=build /build/build/install/nexus-opcua-connector/ .
-
-# Run as an unprivileged user (not root).
-RUN addgroup -S nexus && adduser -S -G nexus nexus \
-    && chown -R nexus:nexus /app
-USER nexus
-
-# Health endpoint (GET /health); overridable via HEALTH_PORT env.
+# GET /health (and /metrics) on HEALTH_PORT (default 8080).
 EXPOSE 8080
 
-ENTRYPOINT ["bin/nexus-opcua-connector"]
+ENTRYPOINT ["/opcua-connector"]

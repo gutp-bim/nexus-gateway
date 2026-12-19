@@ -10,7 +10,8 @@
 services:
   opcua-connector:
     build:
-      context: connector/opcua
+      context: .
+      dockerfile: connector/opcua/Dockerfile
     environment:
       - CONNECTOR_ID=opcua-01
       - NATS_URL=nats://nats:4222
