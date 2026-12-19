@@ -17,16 +17,16 @@ repositories {
 }
 
 val miloVersion = "0.6.16"
-val natsVersion = "2.26.2"
-val jacksonVersion = "2.22.1"
+val natsVersion = "2.27.0"
+val jacksonVersion = "2.23.0"
 
 dependencies {
     implementation("org.eclipse.milo:sdk-client:$miloVersion")
     implementation("org.eclipse.milo:stack-client:$miloVersion")
     implementation("io.nats:jnats:$natsVersion")
     implementation("com.fasterxml.jackson.core:jackson-databind:$jacksonVersion")
-    implementation("org.slf4j:slf4j-api:2.0.18")
-    runtimeOnly("ch.qos.logback:logback-classic:1.6.3")
+    implementation("org.slf4j:slf4j-api:2.0.20")
+    runtimeOnly("ch.qos.logback:logback-classic:1.6.8")
     runtimeOnly("net.logstash.logback:logstash-logback-encoder:9.0")
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
