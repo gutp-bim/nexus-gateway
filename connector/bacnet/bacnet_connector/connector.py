@@ -51,7 +51,7 @@ class BACnetClient:
         device_id: int,
         obj_id: str,
         prop_id: str,
-        value: float | None,
+        value: float | int | None,
         priority: int,
     ) -> None:
         """Write a single property. Raises on device error or transport failure."""

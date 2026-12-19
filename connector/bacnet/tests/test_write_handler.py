@@ -302,3 +302,34 @@ async def test_invalid_release_wire_is_bad_request(payload):
     await WriteHandler(make_config([writable_point()]), bacnet).handle(msg)
     assert msg.reply_json()["response"] == "bad_request"
     assert not bacnet.writes
+
+
+@pytest.mark.asyncio
+async def test_binary_point_write_sends_integer_state():
+    """A binary point gets 0/1 as an int so the client can encode BinaryPV (#212)."""
+    bacnet = MockBACnetClient()
+    pt = PointConfig(local_id="binaryOutput,1", device_ref="dev-1", unit="", writable=True)
+    handler = WriteHandler(make_config([pt]), bacnet)
+
+    msg = cmd_msg(local_id="binaryOutput,1", value=1.0)
+    await handler.handle(msg)
+
+    assert msg.reply_json() == {"success": True, "response": "ok"}
+    assert bacnet.writes == [("binaryOutput,1", "presentValue", 1, 8)]
+    assert type(bacnet.writes[0][2]) is int
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local_id,value", [("binaryOutput,1", 2.0), ("multiStateOutput,2", 0.0)])
+async def test_unencodable_value_is_bad_request_not_device_error(local_id, value):
+    """A value the datatype cannot hold is the caller's error and is never sent (#212)."""
+    bacnet = MockBACnetClient()
+    pt = PointConfig(local_id=local_id, device_ref="dev-1", unit="", writable=True)
+    handler = WriteHandler(make_config([pt]), bacnet)
+
+    msg = cmd_msg(local_id=local_id, value=value)
+    await handler.handle(msg)
+
+    assert msg.reply_json() == {"success": False, "response": "bad_request"}
+    assert bacnet.writes == []
+

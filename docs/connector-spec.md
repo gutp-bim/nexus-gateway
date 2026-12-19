@@ -357,7 +357,7 @@ The connector **must reply** to every `Request` with a WriteReply JSON body.
 |-------|---------|
 | `"ok"` | Write succeeded. |
 | `"not_writable"` | The point exists but is not writable. |
-| `"bad_request"` | Cannot parse the WriteRequest. |
+| `"bad_request"` | Cannot parse the WriteRequest, or the value cannot be represented in the target point's datatype (for example, BACnet binary points accept only 0 or 1). |
 | `"timeout"` | Device did not respond within the write timeout. |
 | `"device_error: <detail>"` | Device returned an error. Include the error message. |
 | `"in_flight"` | A duplicate `control_id` is already being processed (in-flight). |
