@@ -34,6 +34,13 @@ type Buffer struct {
 	mu     sync.Mutex
 	drifts map[string]int64
 
+	// writeMu serialises Write so rows stays exact. rows is the frames row
+	// count: Write is the only path that inserts or deletes frames, so it is
+	// counted once at Open and then maintained here instead of running
+	// COUNT(*) — a full table walk — on every write (#227).
+	writeMu sync.Mutex
+	rows    int64
+
 	// Store-and-forward observability counters (ADR-0002). Atomic: written from
 	// the pump goroutine (written/evictedSent/lostUnsent) and the uplink Forwarder
 	// goroutine (sent/checkpoints/sendErrors), read from the Admin API handler
@@ -109,6 +116,10 @@ func Open(path string, capacity int) (*Buffer, error) {
 		return nil, err
 	}
 	b := &Buffer{db: db, capacity: capacity, drifts: make(map[string]int64), notify: make(chan struct{}, 1)}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM frames`).Scan(&b.rows); err != nil {
+		db.Close() //nolint:errcheck
+		return nil, fmt.Errorf("storeforward: count frames: %w", err)
+	}
 	// Seed the checkpoint clock to open time so the staleness metric measures
 	// "seconds since boot" until the first real checkpoint, instead of reporting
 	// epoch 0 (1970) and firing a spurious staleness alert on a fresh gateway that
@@ -133,6 +144,8 @@ func (b *Buffer) Write(f *pb.TelemetryFrame) error {
 	if err != nil {
 		return fmt.Errorf("storeforward: marshal frame: %w", err)
 	}
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	tx, err := b.db.Begin()
 	if err != nil {
 		return err
@@ -157,46 +170,36 @@ func (b *Buffer) Write(f *pb.TelemetryFrame) error {
 		return err
 	}
 
-	// Split the victim set at the cursor before deleting it (#116): rows at or
-	// below the cursor were already forwarded and acked, so evicting them is
-	// retention expiry, while rows beyond it leave the gateway undelivered. Both
-	// counts come from the same transaction as the DELETE below, so they describe
-	// exactly the rows that are about to go.
-	//
-	// Two counts are enough — the victim rows never have to be materialised. seq
-	// only increases and the cursor only advances, so the acked rows are always the
-	// lowest-seq prefix of the table and the victims are the oldest
-	// (total - capacity) rows; the overlap is simply the smaller of the two prefixes.
-	// Counting rather than sorting matters here because the buffer sits at capacity
-	// in steady state, so this runs on every write.
-	var total, acked int64
-	if err := tx.QueryRow(`
-		SELECT
-			(SELECT COUNT(*) FROM frames),
-			(SELECT COUNT(*) FROM frames
-			 WHERE seq <= COALESCE((SELECT seq FROM cursor WHERE id = 1), 0))`,
-	).Scan(&total, &acked); err != nil {
-		return err
-	}
-	var evictedSent, lostUnsent int64
-	if victims := total - int64(b.capacity); victims > 0 {
-		evictedSent = min(victims, acked)
-		lostUnsent = victims - evictedSent
-	}
-
-	// Drop oldest if over capacity
-	_, err = tx.Exec(`
-		DELETE FROM frames
-		WHERE seq IN (
-			SELECT seq FROM frames ORDER BY seq ASC LIMIT MAX(0, (SELECT COUNT(*) FROM frames) - ?)
-		)`, b.capacity)
-	if err != nil {
-		return err
+	// Evict the oldest rows beyond capacity, splitting them at the cursor
+	// (#116): rows at or below the cursor were already forwarded and acked, so
+	// evicting them is retention expiry, while rows beyond it leave the gateway
+	// undelivered. Both statements walk only the victim rows in primary-key
+	// order — normally one row in the steady state of a full buffer — so a
+	// write costs the same however many rows the buffer holds (#227).
+	var evictedSent, lostUnsent, deleted int64
+	if victims := b.rows + 1 - int64(b.capacity); victims > 0 {
+		var acked int64
+		if err := tx.QueryRow(`
+			SELECT COUNT(*) FROM (SELECT seq FROM frames ORDER BY seq ASC LIMIT ?)
+			WHERE seq <= COALESCE((SELECT seq FROM cursor WHERE id = 1), 0)`, victims,
+		).Scan(&acked); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`DELETE FROM frames WHERE seq IN (SELECT seq FROM frames ORDER BY seq ASC LIMIT ?)`, victims)
+		if err != nil {
+			return err
+		}
+		if deleted, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		evictedSent = min(acked, deleted)
+		lostUnsent = deleted - evictedSent
 	}
 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	b.rows += 1 - deleted
 	b.written.Add(1)
 	if evictedSent > 0 {
 		b.evictedSent.Add(evictedSent)
