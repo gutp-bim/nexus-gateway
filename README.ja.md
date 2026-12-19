@@ -186,7 +186,7 @@ NATS_URL=nats://localhost:14222 go run ./cmd/gateway --dev-sim
 | `--provisioning-mode` | `PROVISIONING_MODE` | – | `file`(`--provisioning-file`に固定し`--provisioning-url`には一切接続しない)、`url`(`--provisioning-url`のみに固定)、`fallback`(Building OS到達不能の間はfileから起動し、初回成功時に恒久的にBOSへ昇格 — 両フラグの設定が必須)のいずれかを選択。未設定時は従来どおり URL→file→fixtureの優先順位(EP-013, ADR-0003) |
 | `--provisioning-connector-id` | `PROVISIONING_CONNECTOR_ID` | `bacnet-01` | `--connector-map` にエントリのないプロトコルの Point List エントリ(CSV / HTTP)に付与するフォールバック connector ID |
 | `--connector-map` | `CONNECTOR_MAP` | – | `protocol:connectorID` のカンマ区切りペア。file/HTTP 両方の provisioning 経路で共通利用(例: `bacnet:bacnet-01,opcua:opcua-01,mqtt:mqtt-01`)。エントリのないプロトコルは `--provisioning-connector-id` にフォールバック |
-| `--point-sync-interval` | – | `10m` | 初回同期後の Point List ポーリング間隔 |
+| `--point-sync-interval` | `POINT_SYNC_INTERVAL` | `10m` | 初回同期後の Point List ポーリング間隔(Go の duration 書式、例 `30s`)。push が来ないまま Point List が変わる環境でのみ短くする |
 | `--sf-db` | `SF_DB` | `data/storeforward.db` | Store-and-Forward の SQLite データベースパス |
 | `--sf-cap` | `SF_CAP` | `100000` | Store-and-Forward リングバッファ容量(フレーム数)。正の値必須(それ以外は起動時に拒否)。容量に達したバッファは書き込みのたびに最古の行を追い出すため、実際の配送損失は **`storefwd_lost_unsent_total`** を参照する — `storefwd_dropped_total` はそれに加えて、Building OS が ack 済みの行が保持期限切れで消えた無害な分(`storefwd_evicted_sent_total`)も含む合計値 |
 | `--bos-insecure` | `BOS_INSECURE` | `false` | Building OS へ平文 h2c — dev/CI のみ(ADR-0007) |
