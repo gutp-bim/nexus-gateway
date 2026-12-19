@@ -91,6 +91,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: takashikasuya/opcua-sim-gateway
+          # Pinned: an unpinned upstream change silently broke the E2E
+          # before (#230). Bump deliberately and rerun the E2E.
+          ref: 1d6227d270ce3f2d48f29cfd376200ad8d0ee97a
           path: opcua-sim-gateway
 
       - uses: actions/setup-go@v7
@@ -169,6 +172,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: takashikasuya/bacnet-sim-gateway
+          # Pinned: an unpinned upstream change silently broke the E2E
+          # before (#230). Bump deliberately and rerun the E2E.
+          ref: 170797bc3e730dce50ba19c8306f7b305e78cf15
           path: bacnet-sim-gateway
 
       - uses: actions/setup-go@v7

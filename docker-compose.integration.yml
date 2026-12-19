@@ -59,6 +59,11 @@ services:
     environment:
       # server_id MUST NOT be derived from gateway_id (opcua-sim ADR-003).
       SERVER_ID: ua-local-001
+    # Serve the 8-point PT001..PT008 model kept in this repo, not the sim's
+    # default config (a 1000-point model without those nodes since 2026-06, #230).
+    volumes:
+      - ./fixtures/integration/opcua-sim.yaml:/app/config/e2e.yaml:ro
+    command: ["run", "--config", "config/e2e.yaml"]
     ports:
       - "4840:4840"
     restart: unless-stopped

@@ -1,0 +1,197 @@
+# opcua-sim address space for the OPC-UA E2E (#39, #230).
+#
+# Pinned here rather than taken from opcua-sim-gateway's default
+# config/simulator.yaml: upstream replaced that file with a 1000-point model
+# (UA-F-0001..) on 2026-06-21, which removed PT001..PT008 and failed the E2E
+# with Bad_NodeIdUnknown on every node. This is the 8-point model from
+# opcua-sim-gateway 9f6e7e7, matching fixtures/integration/point_list.csv
+# (PT101..PT108 -> ns=2;s=PT001..PT008) and OPCUA_POINTS in
+# docker-compose.integration.yml.
+server:
+  server_id: ua-local-001
+  application_uri: urn:sbco:opcua-sim:ua-local-001
+  product_uri: https://github.com/takashikasuya/opcua-sim-gateway
+  server_name: Local Virtual OPC UA Server
+  manufacturer_name: SBCO Simulator
+  # SBCO-derived nodes live in this vendor namespace (index resolved at runtime).
+  namespace_uri: http://sbco.example/opcua-sim
+
+endpoint:
+  scheme: opc.tcp
+  bind_address: 0.0.0.0
+  port: 4840
+  security_policy: None   # MVP: anonymous, no security (see decisions.md)
+
+# device-mapping = aggregated (MVP-1, ADR-011): all nodes under one Device Object.
+nodes:
+- node_id: "ns=2;s=PT001"
+  browse_name: SupplyAirTemperature
+  display_name: Supply Air Temperature
+  node_class: Variable
+  data_type: Double
+  value: 0.0
+  writable: false            # AccessLevel = CurrentRead only
+  units: degreesCelsius
+  eu_range: { low: -10.0, high: 50.0 }
+  description: Supply air temperature
+  update:
+    interval: 60
+    generator: random_walk
+  metadata:
+    gateway_id: GW001        # upstream gateway id — NOT the server_id (ADR-003)
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit   # Brick class (ADR-012)
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL001
+
+- node_id: "ns=2;s=PT002"
+  browse_name: ReturnHumidity
+  display_name: Return Humidity
+  node_class: Variable
+  data_type: Double
+  value: 0.0
+  writable: false
+  units: percentRelativeHumidity
+  eu_range: { low: 0.0, high: 100.0 }
+  description: Return air humidity
+  update:
+    interval: 60
+    generator: sin
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL002
+
+- node_id: "ns=2;s=PT003"
+  browse_name: Occupancy
+  display_name: Occupancy
+  node_class: Variable
+  data_type: Boolean
+  value: false
+  writable: false
+  enum_strings: [Vacant, Occupied]   # false/true labels
+  description: Occupancy sensor
+  update:
+    interval: 10
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL003
+
+- node_id: "ns=2;s=PT004"
+  browse_name: DamperCommand
+  display_name: Damper Command
+  node_class: Variable
+  data_type: Boolean
+  value: false
+  writable: true              # AccessLevel includes CurrentWrite
+  enum_strings: [Closed, Open]
+  description: Damper open/close command
+  # Writable command point: no autonomous generation (write target only).
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL004
+
+- node_id: "ns=2;s=PT005"
+  browse_name: FanSpeed
+  display_name: Fan Speed
+  node_class: Variable
+  data_type: Int32            # multi-state -> Int32 + EnumStrings
+  value: 1
+  writable: false
+  enum_strings: [Low, Medium, High]
+  description: Fan speed state
+  update:
+    interval: 30
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL005
+
+- node_id: "ns=2;s=PT006"
+  browse_name: TemperatureSetpoint
+  display_name: Temperature Setpoint
+  node_class: Variable
+  data_type: Double
+  value: 22.0
+  writable: true
+  units: degreesCelsius
+  eu_range: { low: 10.0, high: 40.0 }
+  description: Zone temperature setpoint
+  # Writable setpoint: no autonomous generation (write target only).
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL006
+
+- node_id: "ns=2;s=PT007"
+  browse_name: OperationMode
+  display_name: Operation Mode
+  node_class: Variable
+  data_type: Int32
+  value: 1
+  writable: true
+  enum_strings: [Auto, Manual, "Off"]
+  description: Operation mode select
+  # Writable mode select: no autonomous generation (write target only).
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL007
+
+- node_id: "ns=2;s=PT008"
+  browse_name: CO2Level
+  display_name: CO2 Level
+  node_class: Variable
+  data_type: Double
+  value: 0.0
+  writable: false
+  units: partsPerMillion
+  eu_range: { low: 0.0, high: 2000.0 }
+  description: CO2 concentration
+  update:
+    interval: 60
+    generator: random_walk
+  metadata:
+    gateway_id: GW001
+    device_id: DEV001
+    device_name: AHU 01
+    device_type: AirHandlingUnit
+    building: MainBldg
+    floor: 3F
+    installation_area: Room101
+    local_id: LOCAL008
