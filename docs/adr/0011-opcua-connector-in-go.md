@@ -1,6 +1,6 @@
 # OPC-UA Connector moves from Java (Eclipse Milo) to Go (gopcua)
 
-**Status:** proposed — 2026-12-19
+**Status:** accepted — 2026-12-19
 
 `connector/opcua` is the only part of nexus-gateway not written in Go. The gateway, the MQTT and sim connectors and the shared connector SDK (`connector/sdk`: dedup, health, metrics, wire format) are Go; the BACnet connector is Python because of bacpypes3. The OPC-UA connector is about 1,300 lines of Java in 14 files (plus about 960 lines of tests). It is built with Gradle on JDK 21 and runs on a JRE image. It re-implements in Java what the Go connectors take from `connector/sdk`: the Common Event shape, write command and reply handling, and the health endpoint.
 
