@@ -7,8 +7,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createColumnHelper,
   flexRender,
-  getCoreRowModel,
-  useReactTable,
+  tableFeatures,
+  useTable,
 } from "@tanstack/react-table";
 import { useTranslations } from "next-intl";
 import type { CatalogEntry, Capabilities, ConnectorItem } from "@/lib/api";
@@ -18,7 +18,10 @@ import { messageFor } from "@/components/error-banner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
 
-const col = createColumnHelper<ConnectorItem>();
+// The table uses no optional features (no sorting, filtering or paging): the core
+// row model is built in, so the feature set is empty.
+const features = tableFeatures({});
+const col = createColumnHelper<typeof features, ConnectorItem>();
 
 type Props = {
   data: ConnectorItem[];
@@ -91,7 +94,7 @@ export function ConnectorTable({ data, isOperator, onRefresh }: Props) {
     [onRefresh, toast, t]
   );
 
-  const columns = useMemo(() => [
+  const columns = useMemo(() => col.columns([
     col.accessor("id", { header: t("headerId") }),
     col.accessor("image", {
       header: t("headerImage"),
@@ -201,9 +204,9 @@ export function ConnectorTable({ data, isOperator, onRefresh }: Props) {
       },
     }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [busy, isOperator, doAction, t]);
+  ]), [busy, isOperator, doAction, t]);
 
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useTable({ features, data, columns });
 
   return (
     <div>
@@ -229,7 +232,7 @@ export function ConnectorTable({ data, isOperator, onRefresh }: Props) {
           ) : (
             table.getRowModel().rows.map((row) => (
               <tr key={row.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
-                {row.getVisibleCells().map((cell) => (
+                {row.getAllCells().map((cell) => (
                   <td key={cell.id} style={{ padding: "0.5rem 0.75rem" }}>
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </td>
