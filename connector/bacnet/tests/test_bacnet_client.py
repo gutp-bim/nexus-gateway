@@ -71,3 +71,29 @@ async def test_release_changes_real_bacpypes_priority_array():
     await write(None, 8)
     assert obj.presentValue == 19.0
     assert obj.priorityArray[9].real == 19.0
+
+
+@pytest.mark.asyncio
+async def test_create_client_round_trips_over_udp():
+    """create() must yield a client that completes confirmed requests over real
+    BACnet/UDP: bacpypes3 0.2 fails every request when the local device object
+    has no APDU timeouts."""
+    from bacpypes3.app import Application, DeviceObject, NetworkPortObject
+    from bacpypes3.local.analog import AnalogOutputObject
+    device = DeviceObject(objectIdentifier=("device", 4242), objectName="udp-dut", vendorIdentifier=999,
+                          maxApduLengthAccepted=1476, segmentationSupported="noSegmentation",
+                          apduTimeout=3000, apduSegmentTimeout=1500, numberOfApduRetries=0)
+    port = NetworkPortObject("127.0.0.1/8:47911", objectIdentifier=("network-port", 1), objectName="NP")
+    ao = AnalogOutputObject(objectIdentifier=("analogOutput", 3), objectName="sp", presentValue=20.0,
+                            relinquishDefault=20.0, units="degreesCelsius")
+    server = Application.from_object_list([device, port, ao])
+    client = await Bacpypes3Client.create("127.0.0.1/8:47912", read_timeout=3)
+    try:
+        rows = await client.read_property_multiple("127.0.0.1:47911", 4242, [("analogOutput,3", "presentValue")])
+        assert rows == [("analogOutput,3", 20.0, None)]
+        await asyncio.wait_for(
+            client.write_property("127.0.0.1:47911", 4242, "analogOutput,3", "presentValue", 22.5, 8), 5)
+        assert ao.presentValue == 22.5
+    finally:
+        await client.close()
+        server.close()
