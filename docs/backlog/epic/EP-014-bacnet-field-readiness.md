@@ -122,7 +122,8 @@ FEAT-060 to FEAT-062 are ordered because they share the BACnet client and its te
   does not stop a running gateway. (First proposed as keeping the whole previous list; that blocked
   unrelated updates and failed when there was no previous list.)
 - **D3 (Wave 3): timing.** Not needed while each simulator is a single Device. It is needed before
-  the first real BACnet network (E2E-05 on #209).
+  the first real BACnet network (E2E-05 on #209). A Device behind a BACnet router is tested against
+  a simulated router only, so E2E-05 should include a real one.
 
 ## Blocked
 

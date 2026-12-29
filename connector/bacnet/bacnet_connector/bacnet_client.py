@@ -74,6 +74,11 @@ def _unanswered(exc: BaseException) -> bool:
     return isinstance(exc, asyncio.TimeoutError) or (isinstance(exc, AbortPDU) and exc.reason in _NO_ANSWER)
 
 
+def _no_route(exc: BaseException) -> bool:
+    """Whether no router to the device's network was found, so nothing was sent to the device."""
+    return isinstance(exc, ErrorPDU) and exc.reason == ErrorCode.unknownRoute
+
+
 async def _next_cov_value(cov: SubscriptionContextManager) -> tuple[object, object]:
     """The next notified property, or an exception once the subscription has lapsed.
 
@@ -177,6 +182,8 @@ class Bacpypes3Client(BACnetClient):
             self._backoffs.pop(("combined", address, tuple(flagged)), None)
             return values
         except (Exception, ErrorRejectAbortNack) as exc:  # bacpypes3 may also fail to decode flags
+            if _no_route(exc):
+                raise  # says nothing about the request form
             unanswered = _unanswered(exc)
             # A device may drop an oversized response silently. That costs this cycle's
             # values, so the form is retried ever more rarely; a refusal costs nothing

@@ -312,3 +312,81 @@ async def test_two_devices_sharing_an_object_identifier_over_udp():
         await asyncio.wait_for(running, 10)
         one.app.close()
         two.app.close()
+
+
+@pytest.mark.asyncio
+async def test_device_behind_a_router():
+    """Poll, COV and write through a simulated BACnet router, which then restarts."""
+    from bacpypes3.app import Application, DeviceObject, NetworkPortObject
+    from bacpypes3.local.analog import AnalogOutputObject
+    from bacpypes3.vlan import VirtualNetwork
+
+    client_port, router_port = 47931, 47932
+
+    def app(instance, *objects):
+        return Application.from_object_list([
+            DeviceObject(objectIdentifier=("device", instance), objectName=f"dut-{instance}", vendorIdentifier=999,
+                         maxApduLengthAccepted=1476, segmentationSupported="noSegmentation",
+                         apduTimeout=3000, apduSegmentTimeout=1500, numberOfApduRetries=0), *objects])
+
+    def station(number, mac):  # a port on BACnet network 7, behind the router
+        return NetworkPortObject(objectIdentifier=("network-port", number), objectName=f"NP-{number}",
+                                 networkType="virtual", protocolLevel="bacnetApplication", macAddress=mac,
+                                 networkInterfaceName="net-7", networkNumber=7, networkNumberQuality="configured")
+
+    def link(application, number):
+        return next(layer for key, layer in application.link_layers.items() if key[1] == number)
+
+    def broadcast_to(application, port):
+        # bacpypes3 treats any 127.x address on its own port as itself, so router and
+        # client use different ports here and each broadcasts to the other's.
+        link(application, 1).server.broadcast_address = ("127.255.255.255", port)
+
+    def start_router():
+        router = app(900, NetworkPortObject(f"127.0.0.1/8:{router_port}", objectIdentifier=("network-port", 1),
+                                            objectName="NP-1", networkNumber=1, networkNumberQuality="configured"),
+                     station(2, b"\x01"))
+        broadcast_to(router, client_port)
+        return router
+
+    def stop_router(router):
+        router.close()
+        net7.remove_node(link(router, 2).node)
+
+    net7 = VirtualNetwork("net-7")
+    ao = AnalogOutputObject(objectIdentifier=("analogOutput", 1), objectName="sp", presentValue=10.0,
+                            relinquishDefault=10.0, units="degreesCelsius", covIncrement=0.1)
+    device, router = app(101, station(1, b"\x0a"), ao), start_router()
+    await asyncio.sleep(0.1)  # its announcement is over, so the client has to ask for the route
+    cfg = config({101: "7:0x0a"}, poll_interval=60, read_timeout=1, cov_enabled=True)
+    client = await Bacpypes3Client.create(f"127.0.0.1/8:{client_port}", read_timeout=1)
+    broadcast_to(client._app, router_port)
+    js, stop, handler = Recorder(), asyncio.Event(), WriteHandler(cfg, client)
+    conn = Connector(cfg, client, js)
+    running = asyncio.create_task(conn.run(stop_event=stop))
+
+    async def write_arrives_by_cov(value):  # the poll interval is 60 s
+        msg = Msg(101, value)
+        await handler.dispatch(msg)
+        await asyncio.wait_for(msg.replied.wait(), 5)
+        assert msg.reply == "ok"
+        await until(lambda: value in js.values(101))
+
+    try:
+        await until(lambda: 10.0 in js.values(101))
+        await write_arrives_by_cov(25.0)
+
+        stop_router(router)
+        await conn._poll_device(101)
+        assert not conn.healthy()
+
+        router = start_router()
+        await asyncio.sleep(0.1)
+        await conn._poll_device(101)
+        assert conn.healthy()
+        await write_arrives_by_cov(30.0)
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, 10)
+        stop_router(router)
+        device.close()

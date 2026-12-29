@@ -391,7 +391,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
 | `BACNET_DEVICE_ID` | — | BACnet device instance number. Must match the Point List: it is published as `device_ref` in every event. |
-| `BACNET_DEVICES` | _(empty)_ | Serves several Devices from one connector: a JSON object from Device instance to address, e.g. `{"1001":"192.0.2.10","1002":"192.0.2.11:47809","1003":"7:0x0a"}`. Host names are not accepted. A Device behind a BACnet router (`network:station`) needs `BACNET_LOCAL_ADDRESS` with a network mask, on the port the router uses. Replaces `BACNET_ADDRESS` and `BACNET_DEVICE_ID`. Every point then needs a `device_ref` that is one of these instances. Each Device is polled in its own loop, and `/health` is ok while at least one answers; the log names a Device that stops answering. |
+| `BACNET_DEVICES` | _(empty)_ | Serves several Devices from one connector: a JSON object from Device instance to address, e.g. `{"1001":"192.0.2.10","1002":"192.0.2.11:47809","1003":"7:0x0a"}`. Host names are not accepted. A Device behind a BACnet router is written `network:station` (see below). Replaces `BACNET_ADDRESS` and `BACNET_DEVICE_ID`. Every point then needs a `device_ref` that is one of these instances. Each Device is polled in its own loop, and `/health` is ok while at least one answers; the log names a Device that stops answering. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
 | `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
@@ -401,6 +401,17 @@ The gateway passes these through from the connector registration. Protocol-speci
 | `BACNET_LOCAL_ADDRESS` | `0.0.0.0` | Local BACnet interface, optionally with mask and port, e.g. `192.0.2.5/24:47808`. |
 | `BACNET_DEFAULT_WRITE_PRIORITY` | `8` | BACnet priority 1–16 used when `priority` is 0. |
 | `BACNET_WRITE_TIMEOUT` | `10` | Device write timeout in seconds. |
+
+**BACnet Device behind a router.** The connector finds the router by broadcast, so it needs a local address with a network mask, on the router's subnet and UDP port:
+
+```bash
+BACNET_LOCAL_ADDRESS=192.0.2.5/24:47808
+# 7:10     MS/TP station 10 on BACnet network 7
+# 8:0x0a   station with MAC address 0a on network 8
+BACNET_DEVICES='{"1003":"7:10","1004":"8:0x0a"}'
+```
+
+If no router answers for a network, reads fail and the log shows `unknown-route`. The connector's container must be able to send and receive broadcasts on that subnet, which a Docker bridge network does not allow; use host networking or a macvlan network. Polling, COV, writes and a router restart are tested against a simulated router, not yet against a real one (E2E-05 on #209).
 
 **OPC-UA connector:**
 
