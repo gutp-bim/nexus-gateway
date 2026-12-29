@@ -53,29 +53,48 @@ def _require_int(key: str) -> int:
         raise ConfigError(f"{key} must be an integer, got {raw!r}") from None
 
 
-def _parse_points(raw: str) -> list[PointConfig]:
-    """Parse BACNET_POINTS JSON, naming the offending index/key on failure."""
+def _load_points() -> list[PointConfig]:
+    """Points from BACNET_POINTS_FILE, or from BACNET_POINTS when no file is set.
+
+    Linux caps one environment variable at 128 KiB (about 1,900 points), so large
+    devices need the file (#245).
+    """
+    path = os.environ.get("BACNET_POINTS_FILE")
+    if not path:
+        return _parse_points(os.environ.get("BACNET_POINTS", "[]"))
+    if "BACNET_POINTS" in os.environ:
+        raise ConfigError("BACNET_POINTS_FILE and BACNET_POINTS cannot be combined")
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"BACNET_POINTS_FILE: {exc}") from None
+    return _parse_points(raw, "BACNET_POINTS_FILE")
+
+
+def _parse_points(raw: str, source: str = "BACNET_POINTS") -> list[PointConfig]:
+    """Parse point JSON, naming its source and the offending index/key on failure."""
     try:
         entries = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ConfigError(f"BACNET_POINTS: invalid JSON: {exc}") from None
+        raise ConfigError(f"{source}: invalid JSON: {exc}") from None
     if not isinstance(entries, list):
-        raise ConfigError(f"BACNET_POINTS: must be a JSON array, got {type(entries).__name__}")
+        raise ConfigError(f"{source}: must be a JSON array, got {type(entries).__name__}")
 
     points: list[PointConfig] = []
     for i, entry in enumerate(entries):
         if not isinstance(entry, dict):
-            raise ConfigError(f"BACNET_POINTS[{i}]: must be a JSON object, got {type(entry).__name__}")
+            raise ConfigError(f"{source}[{i}]: must be a JSON object, got {type(entry).__name__}")
         local_id = entry.get("local_id")
         if local_id is None:
-            raise ConfigError(f"BACNET_POINTS[{i}]: missing required key 'local_id'")
+            raise ConfigError(f"{source}[{i}]: missing required key 'local_id'")
         if not isinstance(local_id, str) or local_id == "":
-            raise ConfigError(f"BACNET_POINTS[{i}]: 'local_id' must be a non-empty string, got {local_id!r}")
+            raise ConfigError(f"{source}[{i}]: 'local_id' must be a non-empty string, got {local_id!r}")
         for key in ("device_ref", "unit"):
             if key in entry and not isinstance(entry[key], str):
-                raise ConfigError(f"BACNET_POINTS[{i}]: '{key}' must be a string, got {entry[key]!r}")
+                raise ConfigError(f"{source}[{i}]: '{key}' must be a string, got {entry[key]!r}")
         if "writable" in entry and not isinstance(entry["writable"], bool):
-            raise ConfigError(f"BACNET_POINTS[{i}]: 'writable' must be a boolean, got {entry['writable']!r}")
+            raise ConfigError(f"{source}[{i}]: 'writable' must be a boolean, got {entry['writable']!r}")
         # A release point (RI bos:releaseOf) names the BACnet object it releases.
         # Accept the Go Point List spelling (releaseOf) as well as snake_case.
         # Validate by key presence, not truthiness, so "", 0, false or null are
@@ -86,7 +105,7 @@ def _parse_points(raw: str) -> list[PointConfig]:
                 release_of = entry[key]
                 if not isinstance(release_of, str) or release_of == "":
                     raise ConfigError(
-                        f"BACNET_POINTS[{i}]: 'release_of' must be a non-empty string, got {release_of!r}"
+                        f"{source}[{i}]: 'release_of' must be a non-empty string, got {release_of!r}"
                     )
                 break
         points.append(
@@ -248,7 +267,7 @@ class Config:
             nats_url=os.environ.get("NATS_URL", "nats://localhost:4222"),
             bacnet_address=_require("BACNET_ADDRESS"),
             bacnet_device_id=_require_int("BACNET_DEVICE_ID"),
-            points=_parse_points(os.environ.get("BACNET_POINTS", "[]")),
+            points=_load_points(),
             poll_interval=_env_float("BACNET_POLL_INTERVAL", "60"),
             local_address=os.environ.get("BACNET_LOCAL_ADDRESS", "0.0.0.0"),
             rpm_chunk_size=_env_int("BACNET_RPM_CHUNK_SIZE", "20"),
@@ -261,8 +280,8 @@ class Config:
         )
         path = os.environ.get("BACNET_CLOCK_CONFIG_FILE")
         if path:
-            if "BACNET_POINTS" in os.environ:
-                raise ConfigError("BACNET_CLOCK_CONFIG_FILE and BACNET_POINTS cannot be combined")
+            if "BACNET_POINTS" in os.environ or os.environ.get("BACNET_POINTS_FILE"):
+                raise ConfigError("BACNET_CLOCK_CONFIG_FILE cannot be combined with BACNET_POINTS or BACNET_POINTS_FILE")
             try:
                 with open(path, "rb") as f:
                     raw = f.read()

@@ -475,6 +475,10 @@ bacnet:<provisioning-connector-id>.`)
 		slog.Error("storeforward open failed", "err", err)
 		os.Exit(1)
 	}
+	if n, covers := bufferCoverage(*sfCap, resolver.Snapshot()); n > 0 {
+		slog.Info("store-and-forward: estimated uplink outage the buffer covers, assuming one frame per point per minute",
+			"capacity", *sfCap, "points", n, "covers", covers.String())
+	}
 	// Fan-out normalizer frames: drive the S&F pump and update the recent-value
 	// store in parallel so the Admin API can serve live "last known value" data.
 	recentStore := adminapi.NewRecentStore()
@@ -982,4 +986,20 @@ func (gi *gatewayInstaller) Update(ctx context.Context, id string) error {
 		return err
 	}
 	return gi.mgr.Update(ctx, id, m, gi.verifier, gi.allowlist, gi.gwVersion, 30*time.Second)
+}
+
+// bufferCoverage estimates how long an uplink outage a Store-and-Forward buffer of
+// capacity frames survives (#246). The gateway does not know the connectors' poll
+// intervals, so it assumes their common 60 s default. Release points are virtual and
+// produce no telemetry.
+func bufferCoverage(capacity int, entries []pointlist.Entry) (points int, covers time.Duration) {
+	for _, e := range entries {
+		if e.ReleaseOf == "" {
+			points++
+		}
+	}
+	if points == 0 {
+		return 0, 0
+	}
+	return points, time.Duration(float64(capacity) / float64(points) * float64(time.Minute)).Round(time.Second)
 }

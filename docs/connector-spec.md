@@ -391,7 +391,8 @@ The gateway passes these through from the connector registration. Protocol-speci
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
 | `BACNET_DEVICE_ID` | — | BACnet device instance number. |
-| `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). |
+| `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
+| `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
 | `BACNET_RPM_CHUNK_SIZE` | `20` | Max points per ReadPropertyMultiple; each point reads `present-value` and `status-flags`. If a device refuses the combined request, the connector reads the two separately and tries again later. Polling in chunks keeps each response within the device's APDU; devices without segmentation otherwise reject large reads with `segmentation-not-supported`. Lower it for devices with a small max APDU. |
 | `BACNET_READ_TIMEOUT` | `5` | Per-read deadline in seconds. A slow/unresponsive device otherwise hangs the poll loop indefinitely; on timeout the chunk yields no values and polling continues. |
@@ -484,7 +485,7 @@ ENTRYPOINT ["<connector-binary>"]
 
 The point list tells a connector which data points to poll and how to address them. It is injected via environment variables at container startup.
 
-### 6.1 BACnet point config (per element of `BACNET_POINTS`)
+### 6.1 BACnet point config (per element of `BACNET_POINTS` / `BACNET_POINTS_FILE`)
 
 ```json
 {
