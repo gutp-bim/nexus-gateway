@@ -11,6 +11,10 @@ import (
 // ErrConnectorNotFound is returned when an operation targets an ID that is not in the registry.
 var ErrConnectorNotFound = errors.New("lifecycle: connector not found")
 
+// ErrUnverifiedRollback is returned when a rollback would replace a verified image by one
+// whose signature was never checked.
+var ErrUnverifiedRollback = errors.New("the signature of the previous image was never verified")
+
 // ConnectorSpec describes a connector installation.
 type ConnectorSpec struct {
 	ID          string   // unique connector ID, e.g. "mqtt-01"
@@ -18,6 +22,9 @@ type ConnectorSpec struct {
 	PrevImage   string   // previous digest-pinned image, retained for rollback (ADR-0006); "" if none
 	Env         []string // environment variables to inject into the container
 	Permissions ConnectorPermissions
+
+	Verified     bool // the signature of Image was checked
+	PrevVerified bool // the signature of PrevImage was checked
 }
 
 // ConnectorPermissions mirrors catalog.Permissions and declares the container capabilities.

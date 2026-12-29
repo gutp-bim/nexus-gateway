@@ -65,10 +65,11 @@ func (m Manifest) Validate(allowedRegistries []string, gatewayVersion string) er
 	return nil
 }
 
-// registryAllowed returns true when the image's host prefix matches one of the allowed entries.
+// registryAllowed returns true when the image is under one of the allowed entries, a
+// registry host with an optional path. "ghcr.io" does not allow "ghcr.io.example.com/x".
 func registryAllowed(image string, allowed []string) bool {
 	for _, a := range allowed {
-		if strings.HasPrefix(image, a) {
+		if a = strings.TrimSuffix(a, "/"); a != "" && strings.HasPrefix(image, a+"/") {
 			return true
 		}
 	}

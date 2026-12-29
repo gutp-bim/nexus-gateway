@@ -216,7 +216,7 @@ func (m *Manager) Upgrade(ctx context.Context, id, newImage string) error {
 	}
 
 	// Update spec with new image; preserve PrevImage for rollback chain.
-	m.registry.Register(ConnectorSpec{ID: id, Image: newImage, PrevImage: status.Spec.Image, Env: env})
+	m.registry.Register(ConnectorSpec{ID: id, Image: newImage, PrevImage: status.Spec.Image, Env: env, PrevVerified: status.Spec.Verified})
 	return m.doStart(ctx, id)
 }
 

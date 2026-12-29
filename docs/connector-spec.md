@@ -607,19 +607,19 @@ To be installable via the gateway Admin API (`POST /connectors/{name}/install`),
 | `min_gateway_version` | string | Minimum nexus-gateway version required. Omit or `""` for no restriction. |
 | `permissions.network` | string[] | Network capabilities declared (informational for v0.x; not enforced). |
 | `permissions.mounts` | string[] | Host paths to bind-mount read-only into the container. |
-| `signature_required` | boolean | If `true`, the gateway verifies a cosign signature before install (ADR-0006). |
+| `signature_required` | boolean | If `true`, the gateway verifies a cosign signature before install (ADR-0006). A gateway with cosign settings verifies every image, even if this is `false`. |
 
 ### 7.2 Registry allowlist
 
-By default, only images from `ghcr.io` are allowed. The gateway operator sets `CATALOG_ALLOWLIST` (comma-separated) to expand the allowlist.
+By default, only images from `ghcr.io` are allowed. The gateway operator sets `CATALOG_ALLOWLIST` (comma-separated) to expand the allowlist. An entry is a registry host, optionally with a path, and matches whole names: `ghcr.io/org` allows `ghcr.io/org/img`, not `ghcr.io/org-other/img`.
 
 ### 7.3 Keyless vs. keyed signature verification
 
-When `signature_required: true`:
+A gateway with cosign settings verifies every image. The settings are:
 
 - **Keyed**: set `COSIGN_KEY_FILE` on the gateway. The image signature must match the public key.
 - **Keyless (Sigstore)**: set `COSIGN_IDENTITY` and `COSIGN_OIDC_ISSUER`. The certificate chain is verified against the Sigstore transparency log. For images published by this repository's workflow, the issuer is `https://token.actions.githubusercontent.com` and the identity is expected to be the reusable workflow, `https://github.com/gutp-bim/nexus-gateway/.github/workflows/connector-publish.yml@refs/heads/master`.
-- **Neither set**: install and update are refused.
+- **Neither set**: connectors with `signature_required: true` are refused; others run unverified (development only).
 
 The gateway calls the `cosign` CLI, which `Dockerfile.gateway` includes. A gateway run outside that image needs `cosign` on its `PATH`. Keyless verification also needs network access to Sigstore.
 
@@ -640,7 +640,7 @@ Both responses are `application/json`. The gateway's auto-updater (`Updater`) ca
 |------|---------|---------|-------------|
 | `--catalog-url` | `CATALOG_URL` | _(unset)_ | Remote catalog server base URL. When set, overrides `--catalog-file`. |
 | `--catalog-file` | `CATALOG_FILE` | _(unset)_ | Path to a local JSON `[]Manifest` file. For dev / docker-compose environments without a catalog server. |
-| `--catalog-allowlist` | `CATALOG_ALLOWLIST` | `ghcr.io` | Comma-separated list of OCI registry prefixes the gateway will pull from. Images outside this list are rejected before pull. |
+| `--catalog-allowlist` | `CATALOG_ALLOWLIST` | `ghcr.io` | Comma-separated list of OCI registries, optionally with a path (§7.2), the gateway will pull from. Images outside this list are rejected before pull. |
 | `--catalog-poll-interval` | — | `10m` | How often the auto-updater polls the catalog for new connector versions. |
 | `--cosign-key` | `COSIGN_KEY_FILE` | _(unset)_ | Path to cosign public key. Empty = keyless verification. |
 | `--cosign-identity` | `COSIGN_IDENTITY` | _(unset)_ | Expected certificate identity for keyless cosign. |
@@ -655,7 +655,7 @@ Triggered by `POST /connectors/{name}/install` on the Admin API (requires `gatew
 1. Fetch manifest from the catalog by `{name}`.
 2. Validate: digest format, registry allowlist, `min_gateway_version`.
 3. Pull the digest-pinned image reference (`image@sha256:…`). Registry is never contacted if validation fails.
-4. If `signature_required: true`: verify cosign signature. Container is never created if verification fails. Without the flag, an image of the same name that exists locally is used instead of the pull in step 3 (development only).
+4. If cosign is configured or `signature_required: true`: verify the cosign signature. Container is never created if verification fails. Otherwise, an image of the same name that exists locally is used instead of the pull in step 3 (development only).
 5. Register the connector spec and start the container with the declared `permissions` only.
 
 An unsigned image, a digest mismatch, or a registry outside the allowlist causes the install to fail — **the container is never started**.
@@ -664,9 +664,9 @@ An unsigned image, a digest mismatch, or a registry outside the allowlist causes
 
 The gateway runs a background `Updater` that polls the catalog at `--catalog-poll-interval` (default **10 min**) and applies updates to all **running** connectors:
 
-1. `GET /connectors/{id}` → compare digest; **skip if unchanged**.
+1. `GET /connectors/{id}` → compare digest; **skip if unchanged**. If the running image was installed unverified and now needs a signature, it is verified first; a failure is logged at each poll, and the connector keeps running.
 2. Pull new digest-pinned image.
-3. Cosign verify (if required).
+3. Cosign verify (as for install).
 4. Stop old container.
 5. Start new container with updated permissions.
 6. **Health soak** (default **30 s**): poll `ContainerInspect` every 50 ms. If the container exits before the soak window elapses → automatic rollback (step 7).
@@ -676,7 +676,7 @@ Manual catalog-driven update: `POST /connectors/{id}/update` (Admin API).
 
 #### Rollback
 
-`POST /connectors/{id}/rollback` (Admin API) restores the connector to its previous pinned digest without a pull. The gateway retains exactly one previous image (`PrevImage`), so a maximum of one step back is supported. A second rollback call swaps current ↔ prev again.
+`POST /connectors/{id}/rollback` (Admin API) restores the connector to its previous pinned digest without a pull. The gateway retains exactly one previous image (`PrevImage`), so a maximum of one step back is supported. A second rollback call swaps current ↔ prev again. It is refused if the current image was verified and the previous one was not. The automatic rollback after a failed update is not restricted.
 
 #### Dev-only ad-hoc upgrade
 

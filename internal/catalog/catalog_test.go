@@ -67,6 +67,29 @@ func TestManifest_NonAllowlistedRegistryRejected(t *testing.T) {
 	require.ErrorIs(t, err, catalog.ErrRegistryNotAllowed)
 }
 
+func TestManifest_AllowlistMatchesWholeNames(t *testing.T) {
+	for _, tc := range []struct {
+		allowed, image string
+		ok             bool
+	}{
+		{"ghcr.io", "ghcr.io/org/img", true},
+		{"ghcr.io/", "ghcr.io/org/img", true},
+		{"ghcr.io/org", "ghcr.io/org/img", true},
+		{"ghcr.io", "ghcr.io.example.com/org/img", false},
+		{"ghcr.io/org", "ghcr.io/org-other/img", false},
+		{"", "ghcr.io/org/img", false},
+	} {
+		m := validManifest()
+		m.Image = tc.image
+		err := m.Validate([]string{tc.allowed}, gatewayVersion)
+		if tc.ok {
+			require.NoError(t, err, "%+v", tc)
+		} else {
+			require.ErrorIs(t, err, catalog.ErrRegistryNotAllowed, "%+v", tc)
+		}
+	}
+}
+
 func TestManifest_MinVersionTooNewRejected(t *testing.T) {
 	m := validManifest()
 	m.MinGatewayVersion = "2.0.0"

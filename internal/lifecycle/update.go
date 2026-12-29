@@ -23,8 +23,10 @@ func containerRemoveOpts() container.RemoveOptions { return container.RemoveOpti
 //
 // ADR-0006 sequence:
 //  1. Validate manifest; compare digest — return nil immediately if unchanged (no pull).
+//     If the running image was installed unverified and now needs a signature, verify it;
+//     a failure is returned but does not stop the connector.
 //  2. Pull new digest-pinned image.
-//  3. Cosign verify (if SignatureRequired).
+//  3. Cosign verify (see catalog.MustVerify).
 //  4. Stop old container.
 //  5. Start new container with manifest permissions.
 //  6. Health soak: poll ContainerInspect for soakWindow; if container exits → rollback.
@@ -54,9 +56,17 @@ func (m *Manager) Update(
 	}
 
 	newImageRef := manifest.ImageRef()
+	verify := catalog.MustVerify(manifest, verifier)
 
 	// Skip if the installed digest already matches the catalog manifest.
 	if digestFromRef(current.Spec.Image) == manifest.Digest {
+		if verify && !current.Spec.Verified {
+			if err := verifier.Verify(ctx, newImageRef); err != nil {
+				return fmt.Errorf("lifecycle: update %q: the running image was installed unverified and its signature verification failed: %w", id, err)
+			}
+			current.Spec.Verified = true
+			m.registry.Register(current.Spec)
+		}
 		return nil
 	}
 
@@ -69,7 +79,7 @@ func (m *Manager) Update(
 	rc.Close()
 
 	// Cosign verify before touching the running container.
-	if manifest.SignatureRequired {
+	if verify {
 		if err := verifier.Verify(ctx, newImageRef); err != nil {
 			return fmt.Errorf("lifecycle: update %q: signature verification failed: %w", id, err)
 		}
@@ -98,6 +108,8 @@ func (m *Manager) Update(
 			Network: manifest.Permissions.Network,
 			Mounts:  manifest.Permissions.Mounts,
 		},
+		Verified:     verify,
+		PrevVerified: current.Spec.Verified,
 	}
 	m.registry.Register(newSpec)
 
@@ -147,6 +159,9 @@ func (m *Manager) rollback(_ context.Context, id, prevImage string, cause error)
 		PrevImage:   prev.Spec.PrevImage, // preserve any earlier rollback chain
 		Env:         prev.Spec.Env,
 		Permissions: prev.Spec.Permissions,
+
+		Verified:     prev.Spec.PrevVerified,
+		PrevVerified: prev.Spec.PrevVerified,
 	}
 	m.registry.Register(rollbackSpec)
 
@@ -189,7 +204,8 @@ func (m *Manager) soakCheck(ctx context.Context, containerID string, soakWindow 
 
 // Rollback restores the connector to its previous image without a pull
 // (the previous image is already local — ADR-0006). Returns an error if the
-// connector has no previous image recorded in the registry.
+// connector has no previous image recorded in the registry, or if the current image was
+// verified and the previous one was not.
 func (m *Manager) Rollback(ctx context.Context, id string) error {
 	unlock := m.lockConn(id)
 	defer unlock()
@@ -203,6 +219,10 @@ func (m *Manager) Rollback(ctx context.Context, id string) error {
 	}
 	if current.Spec.PrevImage == "" {
 		return fmt.Errorf("lifecycle: rollback %q: no previous image available", id)
+	}
+
+	if current.Spec.Verified && !current.Spec.PrevVerified {
+		return fmt.Errorf("lifecycle: rollback %q: %w", id, ErrUnverifiedRollback)
 	}
 
 	prevImage := current.Spec.PrevImage
@@ -229,6 +249,9 @@ func (m *Manager) Rollback(ctx context.Context, id string) error {
 		PrevImage:   current.Spec.Image,
 		Env:         current.Spec.Env,
 		Permissions: current.Spec.Permissions,
+
+		Verified:     current.Spec.PrevVerified,
+		PrevVerified: current.Spec.Verified,
 	})
 
 	if err := m.doStart(dCtx, id); err != nil {

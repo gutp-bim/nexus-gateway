@@ -56,6 +56,14 @@ type UnconfiguredVerifier struct{}
 
 func (UnconfiguredVerifier) Verify(context.Context, string) error { return ErrNoVerifier }
 
+// MustVerify reports whether v has to accept the image before it runs. A gateway with
+// cosign settings verifies every image, whatever the catalog says; the catalog can
+// only add the requirement (ADR-0006).
+func MustVerify(m Manifest, v Verifier) bool {
+	_, unconfigured := v.(UnconfiguredVerifier)
+	return m.SignatureRequired || !unconfigured
+}
+
 // NoopVerifier always succeeds. For tests only.
 type NoopVerifier struct{}
 
