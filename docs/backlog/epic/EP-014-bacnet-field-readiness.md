@@ -91,10 +91,10 @@ Direction already recorded on the issue (2026-11-01): the key becomes
 `(connector_id, device_instance, objtype, instance)`, the `local_id` string format is unchanged, and
 the gateway owns a static device-instance-to-address table.
 
-- [ ] **FEAT-068: ADR and `DeviceRef` semantics** (M). Write the ADR first. Then make `DeviceRef` mean
+- [x] **FEAT-068: ADR and `DeviceRef` semantics** (M, ADR-0012). Write the ADR first. Then make `DeviceRef` mean
       the BACnet device instance on both routes: HTTP uses `native.deviceId`, but CSV uses the SBCO
       `device_id` column instead of `device_id_bacnet`.
-- [ ] **FEAT-069: Device-aware resolution** (M). `Resolver.Resolve` takes only connector and local id
+- [x] **FEAT-069: Device-aware resolution** (M). `Resolver.Resolve` takes only connector and local id
       today. Cover the Normalizer, control dispatch, persisted-snapshot upgrade and replay of retained
       events. Relax FEAT-066 to the new key.
 - [ ] **FEAT-070: One connector, many Devices** (L). Address table, per-Device chunking, COV, writes

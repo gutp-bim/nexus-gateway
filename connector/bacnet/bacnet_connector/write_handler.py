@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from bacnet_connector.command import ControlCommand, WriteReply
+from bacnet_connector.command import ControlCommand, WriteReply, device_instance
 from bacnet_connector.config import Config
 from bacnet_connector.connector import BACnetClient
 from bacnet_connector.write_value import WriteValueError, coerce_write_value
@@ -60,6 +60,12 @@ class WriteHandler:
     async def _execute(self, cmd: ControlCommand) -> WriteReply:
         pt = self._point_map.get(cmd.local_id)
         if pt is None or not pt.writable:
+            return WriteReply(success=False, response="not_writable")
+
+        # Object identifiers repeat across Devices: never write to another one (ADR-0012).
+        if device_instance(cmd.device_ref) not in (None, self._cfg.bacnet_device_id):
+            logger.warning("bacnet: refused write control_id=%s: %s is on device %s, this connector serves %s",
+                           cmd.control_id, cmd.local_id, cmd.device_ref, self._cfg.bacnet_device_id)
             return WriteReply(success=False, response="not_writable")
 
         priority = cmd.priority if cmd.priority > 0 else self._cfg.default_write_priority

@@ -5,6 +5,7 @@ package pointlist
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -41,51 +42,59 @@ func (e *AmbiguousError) Error() string {
 // (optional) already resolves such an address to keeps it, so that a bad row does not
 // stop a working point; the other claimants are left out. Release points are virtual, and an
 // entry without a connector id or local_id never resolves, so neither can collide.
+// Points on different known BACnet Devices may share a local_id (ADR-0012).
 func SplitAmbiguous(entries []Entry, current Resolver) ([]Entry, *AmbiguousError) {
-	claims := make(map[string][]string, len(entries))
-	addressable := func(e Entry) bool { return e.ReleaseOf == "" && e.ConnectorID != "" && e.LocalID != "" }
-	claimed := func(ids []string, id string) bool {
-		for _, v := range ids {
-			if v == id {
-				return true
+	addressable := make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		if e.ReleaseOf == "" && e.ConnectorID != "" && e.LocalID != "" {
+			addressable = append(addressable, e)
+		}
+	}
+	idx := indexAddresses(addressable)
+	// rivals are the points an entry cannot be told apart from, itself included.
+	rivals := func(e Entry) []string {
+		if e.ReleaseOf != "" {
+			return nil
+		}
+		claims := idx[key(e.ConnectorID, e.LocalID)]
+		if len(claims) < 2 {
+			return nil
+		}
+		anyUnknown := slices.ContainsFunc(claims, func(c claim) bool { return c.device == anyDevice })
+		var ids []string
+		for _, c := range claims {
+			if (anyUnknown || c.device == e.device()) && !slices.Contains(ids, c.pointID) {
+				ids = append(ids, c.pointID)
 			}
 		}
-		return false
-	}
-	conflicts := false
-	for _, e := range entries {
-		if !addressable(e) {
-			continue
+		if len(ids) < 2 {
+			return nil
 		}
-		k := key(e.ConnectorID, e.LocalID)
-		if !claimed(claims[k], e.PointID) {
-			claims[k] = append(claims[k], e.PointID)
-			conflicts = conflicts || len(claims[k]) > 1
-		}
-	}
-	if !conflicts {
-		return entries, nil
+		return ids
 	}
 
 	unique := make([]Entry, 0, len(entries))
 	ambiguous := &AmbiguousError{}
 	reported := map[string]bool{}
 	for _, e := range entries {
-		k := key(e.ConnectorID, e.LocalID)
-		if !addressable(e) || len(claims[k]) == 1 {
+		ids := rivals(e)
+		if ids == nil {
 			unique = append(unique, e)
 			continue
 		}
 		if current != nil {
-			if owner, ok := current.Resolve(e.ConnectorID, e.LocalID); ok && owner == e.PointID {
+			if owner, ok := current.Resolve(e.ConnectorID, e.LocalID, e.DeviceRef); ok && owner == e.PointID {
 				unique = append(unique, e)
 			}
 		}
-		if !reported[k] {
+		if k := key(e.ConnectorID, e.LocalID) + "\x00" + strings.Join(ids, "\x00"); !reported[k] {
 			reported[k] = true
 			ambiguous.Addresses = append(ambiguous.Addresses,
-				AmbiguousAddress{ConnectorID: e.ConnectorID, LocalID: e.LocalID, PointIDs: claims[k]})
+				AmbiguousAddress{ConnectorID: e.ConnectorID, LocalID: e.LocalID, PointIDs: ids})
 		}
+	}
+	if len(ambiguous.Addresses) == 0 {
+		return entries, nil
 	}
 	return unique, ambiguous
 }

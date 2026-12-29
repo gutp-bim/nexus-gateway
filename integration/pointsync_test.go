@@ -53,7 +53,7 @@ func TestPointSync_LiveRemap(t *testing.T) {
 	go loop.Run(ctx)
 
 	require.Eventually(t, func() bool {
-		_, ok := resolver.Resolve("c1", "temp")
+		_, ok := resolver.Resolve("c1", "temp", "")
 		return ok
 	}, 2*time.Second, 10*time.Millisecond, "initial mapping must load")
 
@@ -87,7 +87,7 @@ func TestPointSync_LiveRemap(t *testing.T) {
 		{ConnectorID: "c1", Protocol: "sim", LocalID: "temp", PointID: "zone_temp_v2"},
 	})
 	require.Eventually(t, func() bool {
-		pid, _ := resolver.Resolve("c1", "temp")
+		pid, _ := resolver.Resolve("c1", "temp", "")
 		return pid == "zone_temp_v2"
 	}, 2*time.Second, 10*time.Millisecond, "resolver must reconverge to v2")
 
@@ -131,7 +131,7 @@ func TestPointSync_RemovalSkipsFrames(t *testing.T) {
 	go loop.Run(ctx)
 
 	require.Eventually(t, func() bool {
-		_, ok := resolver.Resolve("c2", "hum")
+		_, ok := resolver.Resolve("c2", "hum", "")
 		return ok
 	}, 2*time.Second, 10*time.Millisecond)
 
@@ -161,7 +161,7 @@ func TestPointSync_RemovalSkipsFrames(t *testing.T) {
 	// Remove the point
 	mockAPI.SetSnapshot([]pointlist.Entry{})
 	require.Eventually(t, func() bool {
-		_, ok := resolver.Resolve("c2", "hum")
+		_, ok := resolver.Resolve("c2", "hum", "")
 		return !ok
 	}, 2*time.Second, 10*time.Millisecond, "point must be removed from resolver")
 

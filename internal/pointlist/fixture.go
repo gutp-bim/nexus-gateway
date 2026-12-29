@@ -16,10 +16,11 @@ type Entry struct {
 	ControlSchema string `json:"control_schema,omitempty"`
 }
 
-// Resolver resolves a native local_id to a canonical point_id.
+// Resolver resolves a native address to a canonical point_id. deviceRef matters only
+// for BACnet, whose local_id is unique per Device only (ADR-0012).
 // This is the forward seam consumed by the Normalizer (ADR-0001).
 type Resolver interface {
-	Resolve(connectorID, localID string) (pointID string, ok bool)
+	Resolve(connectorID, localID, deviceRef string) (pointID string, ok bool)
 }
 
 // ReverseResolver maps a canonical point_id back to its full Entry.
@@ -32,22 +33,15 @@ type ReverseResolver interface {
 // Fixture is a static resolver backed by a slice — used for the walking skeleton
 // and tests. The real sync-loop resolver (EP-006) satisfies the same interface.
 type Fixture struct {
-	index map[string]string // "connectorID/localID" → pointID
+	index addressIndex
 }
 
 func NewFixture(entries []Entry) *Fixture {
-	f := &Fixture{index: make(map[string]string, len(entries))}
-	for _, e := range entries {
-		if e.ReleaseOf == "" {
-			f.index[key(e.ConnectorID, e.LocalID)] = e.PointID
-		}
-	}
-	return f
+	return &Fixture{index: indexAddresses(entries)}
 }
 
-func (f *Fixture) Resolve(connectorID, localID string) (string, bool) {
-	v, ok := f.index[key(connectorID, localID)]
-	return v, ok
+func (f *Fixture) Resolve(connectorID, localID, deviceRef string) (string, bool) {
+	return f.index.resolve(connectorID, localID, deviceRef)
 }
 
 func key(connectorID, localID string) string {

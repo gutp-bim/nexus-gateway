@@ -70,11 +70,12 @@ def cmd_msg(
     local_id: str = "analogOutput,0",
     value: float = 21.5,
     priority: int = 0,
+    device_ref: str = "dev-1",
 ) -> MockMsg:
     payload = json.dumps({
         "control_id": control_id,
         "local_id": local_id,
-        "device_ref": "dev-1",
+        "device_ref": device_ref,
         "value": value,
         "priority": priority,
     }).encode()
@@ -106,6 +107,17 @@ async def test_write_ok_replies_success():
     assert reply["response"] == "ok"
     assert len(bacnet.writes) == 1
     assert bacnet.writes[0] == ("analogOutput,0", "presentValue", 21.5, 8)  # default priority
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("device_ref,written", [("42", True), ("", True), ("ahu-01", True), ("43", False)])
+async def test_write_for_another_device_is_refused(device_ref, written):
+    """The same object identifier exists on other Devices (#209, ADR-0012)."""
+    bacnet = MockBACnetClient()
+    msg = cmd_msg(device_ref=device_ref)
+    await WriteHandler(make_config([writable_point()]), bacnet).handle(msg)
+    assert msg.reply_json()["response"] == ("ok" if written else "not_writable")
+    assert len(bacnet.writes) == written
 
 
 @pytest.mark.asyncio

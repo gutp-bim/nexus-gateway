@@ -14,8 +14,8 @@ import (
 
 func TestSplitAmbiguous(t *testing.T) {
 	entries := []pointlist.Entry{
-		{ConnectorID: "b1", LocalID: "analogValue,1", PointID: "p1", DeviceRef: "101"},
-		{ConnectorID: "b1", LocalID: "analogValue,1", PointID: "p2", DeviceRef: "102"},
+		{ConnectorID: "b1", Protocol: "bacnet", LocalID: "analogValue,1", PointID: "p1", DeviceRef: "101"},
+		{ConnectorID: "b1", Protocol: "bacnet", LocalID: "analogValue,1", PointID: "p2", DeviceRef: "0101"},
 		{ConnectorID: "b2", LocalID: "analogValue,1", PointID: "p3"},                  // another connector
 		{ConnectorID: "b1", LocalID: "analogValue,1", PointID: "r1", ReleaseOf: "p1"}, // virtual
 		{ConnectorID: "b1", PointID: "p4"},                                            // no address: never resolves, never collides
@@ -51,4 +51,64 @@ func TestSplitAmbiguous_KeepsTheCurrentOwner(t *testing.T) {
 	unique, ambiguous = pointlist.SplitAmbiguous([]pointlist.Entry{a1, a2}, owned("p0"))
 	require.NotNil(t, ambiguous)
 	assert.Empty(t, unique, "a former owner that no longer claims the address does not decide")
+}
+
+func bacnet(device, point string) pointlist.Entry {
+	return pointlist.Entry{ConnectorID: "b1", Protocol: "bacnet", LocalID: "analogValue,1", PointID: point, DeviceRef: device}
+}
+
+func TestSplitAmbiguous_Devices(t *testing.T) {
+	mqtt := func(device, point string) pointlist.Entry {
+		e := bacnet(device, point)
+		e.Protocol = "mqtt"
+		return e
+	}
+	for name, tc := range map[string]struct {
+		entries []pointlist.Entry
+		held    [][]string
+	}{
+		"different devices":              {[]pointlist.Entry{bacnet("101", "p1"), bacnet("102", "p2")}, nil},
+		"only the shared device":         {[]pointlist.Entry{bacnet("101", "p1"), bacnet("101", "p2"), bacnet("102", "p3")}, [][]string{{"p1", "p2"}}},
+		"unknown device":                 {[]pointlist.Entry{bacnet("101", "p1"), bacnet("ahu-01", "p2")}, [][]string{{"p1", "p2"}}},
+		"device_ref of another protocol": {[]pointlist.Entry{mqtt("101", "p1"), mqtt("102", "p2")}, [][]string{{"p1", "p2"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, ambiguous := pointlist.SplitAmbiguous(tc.entries, nil)
+			var held [][]string
+			if ambiguous != nil {
+				for _, a := range ambiguous.Addresses {
+					held = append(held, a.PointIDs)
+				}
+			}
+			assert.Equal(t, tc.held, held)
+		})
+	}
+}
+
+func TestResolve_Devices(t *testing.T) {
+	two := []pointlist.Entry{bacnet("101", "p1"), bacnet("102", "p2")}
+	for _, tc := range []struct {
+		name    string
+		entries []pointlist.Entry
+		event   string
+		want    string // "" = must not resolve
+	}{
+		{"named device", two, "102", "p2"},
+		{"device not in the list", two, "103", ""},
+		{"no device, two candidates", two, "", ""},
+		{"no device, one candidate", two[:1], "ahu-01", "p1"},
+		{"wrong device, one candidate", two[:1], "102", ""},
+		{"list without device", []pointlist.Entry{bacnet("ahu-01", "p1")}, "101", "p1"},
+		{"instance beyond 22 bits is not a device", two[:1], "4194304", "p1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synced := pointlist.NewSynced(nil)
+			synced.Update(tc.entries)
+			for _, r := range []pointlist.Resolver{synced, pointlist.NewFixture(tc.entries)} {
+				got, ok := r.Resolve("b1", "analogValue,1", tc.event)
+				assert.Equal(t, tc.want, got)
+				assert.Equal(t, tc.want != "", ok)
+			}
+		})
+	}
 }

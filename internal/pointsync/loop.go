@@ -160,15 +160,15 @@ func (l *Loop) persist() {
 // applyDiff merges added/removed/changed into the current entry slice.
 func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointlist.Entry {
 	// Index by pointID for O(1) lookup. Also build a secondary index by
-	// (connectorID, localID) so we can remove stale entries when a PointID is renamed.
+	// native address so we can remove stale entries when a PointID is renamed.
 	byID := make(map[string]pointlist.Entry, len(current))
-	byLocal := make(map[string]string, len(current)) // connectorID+"\x00"+localID → pointID
+	byAddress := make(map[string]string, len(current)) // native key → pointID
 	known := make(map[string]bool, len(current))
 	for _, e := range current {
 		byID[e.PointID] = e
 		known[e.PointID] = true
 		if e.ReleaseOf == "" {
-			byLocal[e.ConnectorID+"\x00"+e.LocalID] = e.PointID
+			byAddress[e.NativeKey()] = e.PointID
 		}
 	}
 	for _, pid := range r.Removed {
@@ -179,11 +179,11 @@ func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointli
 	}
 	for _, e := range r.Changed {
 		// If the PointID was renamed, delete the old entry so the list does not hold
-		// two entries for the same (connectorID, localID). A PointID that already
+		// two entries for the same native address. A PointID that already
 		// existed is not a rename: it moved onto the address, and if the address is
 		// still taken that conflict must surface, not silently remove the other point.
-		if oldPID := byLocal[e.ConnectorID+"\x00"+e.LocalID]; e.ReleaseOf == "" && oldPID != "" && oldPID != e.PointID && !known[e.PointID] {
-			if old := byID[oldPID]; old.ConnectorID == e.ConnectorID && old.LocalID == e.LocalID {
+		if oldPID := byAddress[e.NativeKey()]; e.ReleaseOf == "" && oldPID != "" && oldPID != e.PointID && !known[e.PointID] {
+			if old, ok := byID[oldPID]; ok && old.NativeKey() == e.NativeKey() {
 				delete(byID, oldPID)
 			}
 		}

@@ -497,3 +497,14 @@ func TestHTTPClient_IncompleteNativeAddressIsNotALocalID(t *testing.T) {
 	assert.Empty(t, result.Entries[0].LocalID)
 	assert.Equal(t, "analogValue,2", result.Entries[1].LocalID)
 }
+
+// The twin's device id is not a BACnet Device instance, even when it looks like one.
+func TestHTTPClient_BACnetDeviceRefIsOnlyTheInstance(t *testing.T) {
+	srv := serveRaw(t, `{"gatewayId":"GW001","revision":"etag-v1","full":true,"points":[`+
+		`{"pointId":"pt-bac","device":{"id":"7"},"native":{"protocol":"bacnet","objectType":"analogInput","instanceNo":"7"}}]}`)
+	c := mustHTTPClient(t, srv.URL, "GW001", map[string]string{"bacnet": "bacnet-01"})
+	result, err := c.Fetch(t.Context(), "")
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 1)
+	assert.Empty(t, result.Entries[0].DeviceRef)
+}

@@ -160,7 +160,7 @@ The core fields are required; `attributes` is optional. Published as UTF-8 JSON,
 | `protocol` | string | Protocol name. Must match the subject prefix (`evt.<protocol>.*`). |
 | `connector_id` | string | Value of `CONNECTOR_ID` env var. Must match the subject suffix. |
 | `local_id` | string | Native protocol address of the data point. **Never** a canonical `point_id`. |
-| `device_ref` | string | Opaque device identifier. Passed through to the gateway; used for reverse-lookup only. |
+| `device_ref` | string | Device identifier, opaque except for BACnet: there, a Device instance number tells apart Devices that reuse the same `local_id` (ADR-0012). |
 | `value` | number | Numeric present-value. Non-numeric values are not supported in v1. |
 | `unit` | string | Engineering unit string (e.g. `"degC"`, `"Pa"`, `""`). May be empty. |
 | `quality` | string | One of `"Good"`, `"Bad"`, `"Uncertain"`. |
@@ -300,7 +300,7 @@ Sent by the gateway as the body of a NATS core `Request`. The connector receives
 |-------|------|-------------|
 | `control_id` | string | Globally unique command identifier. Used for idempotency (§8). |
 | `local_id` | string | Native address of the point to write. Matches a `local_id` in the point list. |
-| `device_ref` | string | Opaque device reference from the point list. |
+| `device_ref` | string | Device reference from the point list. For BACnet it is the Device instance; a command that names another Device than the connector serves is refused with `not_writable`. |
 | `value` | number | Value to write as present-value. May be omitted for `release: true`. |
 | `release` | boolean | Optional; defaults to false. BACnet only: write Null at the requested priority. Unsupported connectors return `bad_request`. |
 | `priority` | integer | Write priority. `0` means "use connector default". For BACnet: 1 (highest) – 16 (lowest). |

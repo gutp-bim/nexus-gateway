@@ -195,9 +195,10 @@ func Normalize(data []byte, resolver pointlist.Resolver, gatewayID string) (*pb.
 		slog.Warn("normalizer: unmarshal error", "err", err)
 		return nil, OutcomePoison
 	}
-	pointID, ok := resolver.Resolve(evt.ConnectorID, evt.LocalID)
+	pointID, ok := resolver.Resolve(evt.ConnectorID, evt.LocalID, evt.DeviceRef)
 	if !ok {
-		slog.Warn("normalizer: unknown local_id", "connector", evt.ConnectorID, "local_id", evt.LocalID)
+		slog.Warn("normalizer: unknown or ambiguous native address",
+			"connector", evt.ConnectorID, "local_id", evt.LocalID, "device_ref", evt.DeviceRef)
 		return nil, OutcomeMiss
 	}
 	ts := evt.Timestamp

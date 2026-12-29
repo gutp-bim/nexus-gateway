@@ -199,7 +199,7 @@ func clockAttributesSurviveReplay(t *testing.T, profile string) {
 		require.Equal(t, frame.Timestamp, batch[0].Frame.Timestamp)
 	}
 	// Clock remains absent from the canonical resolver.
-	_, found := pointlist.NewFixture(entries).Resolve(cfg.ConnectorID, cfg.Clocks[0].LocalID)
+	_, found := pointlist.NewFixture(entries).Resolve(cfg.ConnectorID, cfg.Clocks[0].LocalID, "")
 	require.False(t, found)
 	require.False(t, strings.Contains(string(data), "sim_run_id"))
 }
