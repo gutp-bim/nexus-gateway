@@ -14,7 +14,7 @@ from bacpypes3.basetypes import ErrorType
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import ObjectIdentifier, Null, Real
 
-from bacnet_connector.connector import BACnetClient
+from bacnet_connector.connector import BACnetClient, describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ class Bacpypes3Client(BACnetClient):
             )
             return [(obj_id, None, None) for obj_id, _ in requests]
         except ErrorRejectAbortNack as exc:
-            logger.warning("bacnet: device error from %s: %s", address, exc)
+            logger.warning("bacnet: device error from %s: %s", address, describe_error(exc))
             return [(obj_id, None, None) for obj_id, _ in requests]
 
         # Index results by normalized obj_id for lookup
@@ -166,12 +166,12 @@ class Bacpypes3Client(BACnetClient):
                 if consecutive_failures >= _COV_GIVE_UP_AFTER:
                     logger.info(
                         "bacnet: COV not supported for %s (%s) — relying on polling only",
-                        obj_id, exc,
+                        obj_id, describe_error(exc),
                     )
                     return
                 logger.warning(
                     "bacnet: COV loop error for %s: %s — retry in %.0fs",
-                    obj_id, exc, backoff,
+                    obj_id, describe_error(exc), backoff,
                 )
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, _COV_BACKOFF_CAP)

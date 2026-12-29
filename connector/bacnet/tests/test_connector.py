@@ -434,6 +434,29 @@ async def test_healthy_true_when_any_chunk_succeeds():
 
 
 @pytest.mark.asyncio
+async def test_healthy_false_when_device_returns_no_values():
+    """The real client reports a timeout as rows of None, not an exception, so a
+    dead device must not look healthy — and must turn unhealthy after a good cycle."""
+    bacnet = MockBACnetClient(poll_results=[("analogInput,0", 1.0, None)])
+    conn = Connector(make_config([PointConfig(local_id="analogInput,0", device_ref="d")]), bacnet, MockJetStream())
+    await conn._poll_all()
+    assert conn.healthy() is True
+    bacnet.poll_results = [("analogInput,0", None, None)]
+    await conn._poll_all()
+    assert conn.healthy() is False
+
+
+@pytest.mark.asyncio
+async def test_poll_failure_log_names_exception_without_message(caplog):
+    """str(TimeoutError()) is empty; the log must still say what failed (#251)."""
+    bacnet = MockBACnetClient()
+    bacnet.read_property_multiple = AsyncMock(side_effect=TimeoutError())
+    conn = Connector(make_config([PointConfig(local_id="analogInput,0", device_ref="d")]), bacnet, MockJetStream())
+    await conn._poll_all()
+    assert "poll chunk [0:1] failed: TimeoutError" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_healthy_true_with_no_points():
     """With no points configured there is nothing to poll — healthy once the stack is up."""
     bacnet = MockBACnetClient()

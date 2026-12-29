@@ -1,6 +1,6 @@
 # EP-014: BACnet Field Readiness & Open-Issue Backlog
 
-**Status:** Planned (issue triage 2026-12-29, against master `34cdda8`)
+**Status:** In progress (issue triage 2026-12-29, against master `34cdda8`)
 **Priority:** P1
 
 ## Goal
@@ -39,17 +39,17 @@ Sizes are relative (S / M / L).
 
 ### Wave 1: stop wrong data and restore a trustworthy CI
 
-- [ ] **FEAT-060: Reproducible builds and stable CI** (S, #251)
+- [x] **FEAT-060: Reproducible builds and stable CI** (S, #251)
   - Bound `bacpypes3` to the tested range (`>=0.2.2,<0.3`), so a minor bump arrives as a Dependabot
     PR that runs the UDP round-trip test. Lock transitive dependencies only if this proves too weak.
   - MQTT test: poll for `mqtt_published_total` instead of reading it once. Likely cause: the event is
     consumable before the counter is incremented.
   - Clock HTTP test: its 30 ms timeout likely also covers the TLS handshake, so an attempt can expire
     before reaching the handler. Give the handshake room without weakening the retry assertion.
-- [ ] **FEAT-061: Truthful BACnet read failures** (S, #251)
+- [x] **FEAT-061: Truthful BACnet read failures** (S, #251)
   - A cycle in which no configured point returned a value is unhealthy, on both poll paths.
   - Failure logs include the exception type; `TimeoutError` currently logs an empty reason.
-- [ ] **FEAT-062: `status-flags` to quality** (M, #250; needs decision D1)
+- [ ] **FEAT-062: `status-flags` to quality** (M, #250)
   - Request `statusFlags` with `presentValue` on both poll paths. `read_property_multiple` indexes
     results by object only, so a second property would overwrite the first: key by (object, property).
   - `BACNET_RPM_CHUNK_SIZE` keeps meaning points, but each point now costs two properties. Re-check
@@ -78,7 +78,7 @@ Sizes are relative (S / M / L).
   - Both READMEs: `frames = points x (outage seconds / poll interval seconds)`, with an example.
   - Optional startup log of the estimate. The gateway does not know each connector's poll interval,
     so state the assumed interval in the log line.
-- [ ] **FEAT-066: Reject ambiguous native addresses** (M, #209 option 3; needs decision D2)
+- [ ] **FEAT-066: Reject ambiguous native addresses** (M, #209 option 3)
   - Detect two non-release entries that share `(connector_id, local_id)` but have different
     `point_id`s. Today the later one silently wins, so telemetry is filed under the wrong point.
   - Cover every entry route: fixture, CSV, HTTP full and delta sync, and the persisted snapshot.
@@ -111,11 +111,11 @@ Wave 3: FEAT-068 -> FEAT-069 -> FEAT-070      (after FEAT-064 and FEAT-066)
 
 FEAT-060 to FEAT-062 are ordered because they share the BACnet client and its tests.
 
-## Decisions Needed
+## Decisions
 
-- **D1 (FEAT-062): quality mapping.** Proposed: FAULT is `Bad`; OUT_OF_SERVICE is `Uncertain`, since
+- **D1 (FEAT-062): quality mapping.** Adopted: FAULT is `Bad`; OUT_OF_SERVICE is `Uncertain`, since
   the value may be a manual substitute; IN_ALARM and OVERRIDDEN stay `Good`.
-- **D2 (FEAT-066): reaction to a duplicate.** Proposed: refuse to start for a local file; for a live
+- **D2 (FEAT-066): reaction to a duplicate.** Adopted: refuse to start for a local file; for a live
   sync, keep the previous list, log an error and expose a metric, so that one bad row in Building OS
   does not stop a running gateway.
 - **D3 (Wave 3): timing.** Not needed while each simulator is a single Device. It is needed before

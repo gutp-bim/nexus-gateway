@@ -584,7 +584,10 @@ func TestMQTT_PublishFailureRetriesAndIngestionResumes(t *testing.T) {
 	got := consumeEvents(t, ctx, realJS, "evt.mqtt.mqtt-retry", n)
 	assert.Equal(t, []float64{0, 1, 2, 3, 4}, got, "every frame lands once, in order")
 	assert.Equal(t, int64(3), metricValue(t, conn.Metrics(), "mqtt_publish_error_total"))
-	assert.Equal(t, int64(n), metricValue(t, conn.Metrics(), "mqtt_published_total"))
+	// The event is consumable before the connector sees the ack and counts it.
+	require.Eventually(t, func() bool {
+		return metricValue(t, conn.Metrics(), "mqtt_published_total") == int64(n)
+	}, 5*time.Second, 10*time.Millisecond, "every frame is counted as published")
 	assert.Zero(t, metricValue(t, conn.Metrics(), "mqtt_publish_stalled_seconds"), "recovered publishes clear the stall")
 	assert.True(t, conn.Healthy())
 }

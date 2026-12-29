@@ -20,6 +20,15 @@ from bacnet_connector.event import make_event, bacnet_quality, utc_now_rfc3339
 logger = logging.getLogger(__name__)
 
 
+def describe_error(exc: BaseException) -> str:
+    """Format an exception for a log line, naming its type.
+
+    ``str(TimeoutError())`` is empty, which left "failed: " with no reason (#251).
+    """
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 # BACnetClient is an interface (structural typing) so tests can inject a mock.
 class BACnetClient:
     """Minimal interface for BACnet operations needed by the Connector."""
@@ -80,7 +89,7 @@ class Connector:
         self._point_map = {pt.local_id: pt for pt in self._read_points}
         self._cov_tasks: list[asyncio.Task] = []
         # Device-reachability proxy for health: True once the most recent poll
-        # cycle produced at least one successful read (or there are no points).
+        # cycle returned at least one point value (or there are no points).
         self._healthy = False
         # Rate-limit state for the non-numeric-value WARNING: local_id → last warn
         # monotonic timestamp.
@@ -175,11 +184,10 @@ class Connector:
             except Exception as exc:
                 logger.warning(
                     "bacnet: poll chunk [%d:%d] failed: %s",
-                    start, start + len(chunk), exc,
+                    start, start + len(chunk), describe_error(exc),
                 )
                 continue
 
-            any_success = True
             for obj_id, value, status in results:
                 pt = self._point_map.get(obj_id)
                 if pt is None:
@@ -191,9 +199,11 @@ class Connector:
                     # persistently-bad point does not flood the logs; still skip.
                     self._warn_bad_value(pt.local_id, status)
                     continue
+                any_success = True
                 await self._publish(pt, value, bacnet_quality(status), timestamp=observed_at)
 
-        # A cycle is healthy if any chunk read succeeded this pass.
+        # A cycle is healthy only if some configured point returned a value: the
+        # client reports a timeout or device error as rows of None, not an exception.
         self._healthy = any_success
 
     async def _read_clock(self, clock: ClockConfig) -> float | None:
@@ -221,7 +231,7 @@ class Connector:
                 return None
             return float(value)
         except Exception as exc:
-            logger.warning("bacnet: clock read failed clock_id=%s: %s", clock.clock_id, exc)
+            logger.warning("bacnet: clock read failed clock_id=%s: %s", clock.clock_id, describe_error(exc))
             return None
 
     async def _poll_with_clocks(self) -> None:
@@ -268,7 +278,7 @@ class Connector:
                     any_success = True
                     pending.append((self._point_map[obj_id], value, bacnet_quality(status), observed_at))
             except Exception as exc:
-                logger.warning("bacnet: clocked poll chunk [%d:%d] failed: %s", start, start + len(points), exc)
+                logger.warning("bacnet: clocked poll chunk [%d:%d] failed: %s", start, start + len(points), describe_error(exc))
             await boundary()
 
         ended_at = utc_now_rfc3339()
@@ -331,7 +341,7 @@ class Connector:
             except Exception as exc:
                 logger.warning(
                     "bacnet: COV subscribe failed for %s, retrying in 30s: %s",
-                    pt.local_id, exc,
+                    pt.local_id, describe_error(exc),
                 )
                 await asyncio.sleep(30)
 
@@ -359,4 +369,4 @@ class Connector:
                 await self._js.publish(self._subject, data)
             logger.debug("bacnet: published %s=%s quality=%s", pt.local_id, value, quality)
         except Exception as exc:
-            logger.warning("bacnet: NATS publish failed — withholding for %s: %s", pt.local_id, exc)
+            logger.warning("bacnet: NATS publish failed — withholding for %s: %s", pt.local_id, describe_error(exc))
