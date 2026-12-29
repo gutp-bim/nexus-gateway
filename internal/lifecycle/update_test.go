@@ -5,6 +5,7 @@ package lifecycle_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,84 @@ func TestUpdate_RollbackRemovesFailedContainer(t *testing.T) {
 	// remove count: 1 for old (v1) container during update + 1 for failed (v2) container during rollback
 	assert.GreaterOrEqual(t, mock.calls("remove"), 2,
 		"rollback must remove the failed container before restarting previous image")
+}
+
+// TestConfiguredVerifier_ChecksEveryImage verifies that a gateway with cosign settings
+// does not run an unsigned image that the catalog lists as signature_required: false.
+func TestConfiguredVerifier_ChecksEveryImage(t *testing.T) {
+	ctx := context.Background()
+	mock := newMockDocker("ctr-v1")
+	mock.localImageAvailable = true
+	reg := lifecycle.NewRegistry()
+	mgr := lifecycle.NewManager(mock, reg)
+	unsigned := errVerifier{err: errors.New("no signature")}
+
+	require.ErrorIs(t, mgr.Install(ctx, v2Manifest(), unsigned, []string{"ghcr.io/myorg"}, "1.0.0"), unsigned.err)
+	assert.Empty(t, reg.List())
+
+	reg.Register(installedSpec(digestV1))
+	reg.SetRunning("opcua-connector", "ctr-v1", true)
+	require.ErrorIs(t, mgr.Update(ctx, "opcua-connector", v2Manifest(), unsigned, []string{"ghcr.io/myorg"}, "1.0.0", 0), unsigned.err)
+	assert.Equal(t, 0, mock.calls("create"))
+	assert.Equal(t, 0, mock.calls("stop"))
+}
+
+// TestUpdate_VerifiesRunningImageOnce verifies that an image installed unverified is
+// checked once the catalog requires a signature, although its digest is unchanged, and
+// that a failed check is reported on every poll without stopping the connector.
+func TestUpdate_VerifiesRunningImageOnce(t *testing.T) {
+	ctx := context.Background()
+	mock := newMockDocker("ctr-v1")
+	reg := lifecycle.NewRegistry()
+	reg.Register(installedSpec(digestV1))
+	reg.SetRunning("opcua-connector", "ctr-v1", true)
+	mgr := lifecycle.NewManager(mock, reg)
+	m := v2Manifest()
+	m.Digest = digestV1
+	m.SignatureRequired = true
+	update := func(v catalog.Verifier) error {
+		return mgr.Update(ctx, "opcua-connector", m, v, []string{"ghcr.io/myorg"}, "1.0.0", 0)
+	}
+
+	for range 2 {
+		require.ErrorIs(t, update(catalog.UnconfiguredVerifier{}), catalog.ErrNoVerifier)
+	}
+	verifier := &recordingVerifier{}
+	require.NoError(t, update(verifier))
+	require.NoError(t, update(verifier))
+	assert.Equal(t, []string{m.ImageRef()}, verifier.refs)
+
+	status, _ := reg.Get("opcua-connector")
+	assert.True(t, status.Running)
+	assert.Equal(t, 0, mock.calls("stop"))
+}
+
+// TestRollback_RefusesUnverifiedImage verifies that an operator cannot replace a verified
+// image by one that was installed without a signature check, but can go back and forth
+// between verified ones.
+func TestRollback_RefusesUnverifiedImage(t *testing.T) {
+	for _, prevVerified := range []bool{false, true} {
+		ctx := context.Background()
+		mock := newMockDocker("ctr-v1")
+		mock.setInspectRunning(true)
+		reg := lifecycle.NewRegistry()
+		spec := installedSpec(digestV1)
+		spec.Verified = prevVerified
+		reg.Register(spec)
+		reg.SetRunning("opcua-connector", "ctr-v1", true)
+		mgr := lifecycle.NewManager(mock, reg)
+		require.NoError(t, mgr.Update(ctx, "opcua-connector", v2Manifest(), &recordingVerifier{}, []string{"ghcr.io/myorg"}, "1.0.0", 0))
+
+		if !prevVerified {
+			require.ErrorIs(t, mgr.Rollback(ctx, "opcua-connector"), lifecycle.ErrUnverifiedRollback)
+			status, _ := reg.Get("opcua-connector")
+			assert.True(t, status.Running)
+			assert.True(t, strings.HasSuffix(status.Spec.Image, digestV2))
+			continue
+		}
+		require.NoError(t, mgr.Rollback(ctx, "opcua-connector"))
+		require.NoError(t, mgr.Rollback(ctx, "opcua-connector"))
+	}
 }
 
 // TestUpdater_SkipsWrongManifestName verifies that the Updater drops a catalog

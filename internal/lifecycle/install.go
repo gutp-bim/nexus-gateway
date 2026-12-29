@@ -33,6 +33,7 @@ func (m *Manager) Install(
 	}
 
 	imageRef := manifest.ImageRef()
+	verify := catalog.MustVerify(manifest, verifier)
 
 	unlock := m.lockConn(manifest.Name)
 	defer unlock()
@@ -44,11 +45,11 @@ func (m *Manager) Install(
 	// uses placeholder digests (sha256:000...000) that would always fail against
 	// the real registry.  If the image is already present locally (by its base
 	// tag, without the digest suffix), skip the pull and use the tag as the
-	// running image reference.  Never for an image that needs a signature: the
+	// running image reference.  Never for an image that is verified: the
 	// local one could differ from the digest that is verified.
 	localRef := manifest.Image
 	useLocal := false
-	if !manifest.SignatureRequired {
+	if !verify {
 		_, err := m.docker.ImageInspect(ctx, localRef)
 		useLocal = err == nil
 	}
@@ -64,7 +65,7 @@ func (m *Manager) Install(
 		rc.Close()
 	}
 
-	if manifest.SignatureRequired {
+	if verify {
 		if err := verifier.Verify(ctx, imageRef); err != nil {
 			return fmt.Errorf("lifecycle: install %q: signature verification failed: %w", manifest.Name, err)
 		}
@@ -77,6 +78,7 @@ func (m *Manager) Install(
 			Network: manifest.Permissions.Network,
 			Mounts:  manifest.Permissions.Mounts,
 		},
+		Verified: verify,
 	}
 	m.registry.Register(spec)
 

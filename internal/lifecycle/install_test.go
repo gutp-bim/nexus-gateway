@@ -155,7 +155,7 @@ func TestInstall_UsesLocalImageWhenAvailable(t *testing.T) {
 	m := testManifest()
 	m.Digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000" // placeholder
 	m.SignatureRequired = false
-	err := mgr.Install(ctx, m, catalog.NoopVerifier{}, []string{testAllowedRegistry}, testGatewayVersion)
+	err := mgr.Install(ctx, m, catalog.UnconfiguredVerifier{}, []string{testAllowedRegistry}, testGatewayVersion)
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, mock.calls("pull"), "pull must be skipped when image is available locally")

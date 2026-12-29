@@ -205,7 +205,7 @@ NATS_URL=nats://localhost:14222 go run ./cmd/gateway --dev-sim
 | `--cosign-identity` | `COSIGN_IDENTITY` | – | **keyless** cosign 検証で期待する証明書 identity(ADR-0006) |
 | `--cosign-oidc-issuer` | `COSIGN_OIDC_ISSUER` | – | keyless cosign 検証で期待する OIDC issuer(ADR-0006) |
 
-> **本番(ADR-0006):** cosign フラグ(`--cosign-key`、または keyless の場合 `--cosign-identity` + `--cosign-oidc-issuer`)を設定し、コネクタイメージを install/update 前に署名検証する。未設定だと起動時に警告ログが出て、マニフェストが `signature_required: true` のコネクタは install/update を拒否する。それ以外は検証なしで動く(ローカル/dev のみ許容)。
+> **本番(ADR-0006):** cosign フラグ(`--cosign-key`、または keyless の場合 `--cosign-identity` + `--cosign-oidc-issuer`)を設定し、すべてのコネクタイメージを install/update 前に署名検証する。未設定だと起動時に警告ログが出て、マニフェストが `signature_required: true` のコネクタは install/update を拒否する。それ以外は検証なしで動く(ローカル/dev のみ許容)。
 
 ### シミュレータ統合(設備なし)
 

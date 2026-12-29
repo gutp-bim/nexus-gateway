@@ -105,7 +105,8 @@ services:
       - CATALOG_FILE=/fixtures/catalog.json
       - CATALOG_ALLOWLIST=ghcr.io
       # Keyless cosign verification; without it, connectors with signature_required
-      # cannot be installed (values: docs/connector-spec.md §7.3).
+      # cannot be installed (values: docs/connector-spec.md §7.3). With it, every image is
+      # verified and locally built connector images are no longer used.
       - COSIGN_IDENTITY=${COSIGN_IDENTITY:-}
       - COSIGN_OIDC_ISSUER=${COSIGN_OIDC_ISSUER:-}
       # CONNECTOR_NETWORK tells the gateway which Docker network to attach managed
