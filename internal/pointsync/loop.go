@@ -108,6 +108,7 @@ func (l *Loop) Run(ctx context.Context) {
 type syncState struct {
 	etag    string
 	entries []pointlist.Entry // cached full list for diff application
+	clean   bool              // an unambiguous list has been applied since startup
 }
 
 func (l *Loop) sync(ctx context.Context, s *syncState) {
@@ -119,7 +120,9 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		return
 	}
 	if result == nil {
-		return // 304 — unchanged
+		// 304: the applied list is current, also after a rejected change was reverted.
+		metrics.SetPointListAmbiguous(0)
+		return
 	}
 
 	entries := result.Entries
@@ -137,18 +140,20 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		if result.Full {
 			s.etag = ""
 		}
-		if len(l.resolver.Snapshot()) > 0 {
+		if s.clean {
 			slog.Error("pointsync: point list rejected, keeping the previous one", "etag", result.ETag, "err", ambiguous)
 			return
 		}
 		// With nothing to keep, one bad row must not cost every other point.
-		slog.Error("pointsync: point list is ambiguous; starting without the conflicting points",
+		slog.Error("pointsync: point list is ambiguous; applying it without the conflicting points",
 			"etag", result.ETag, "count", len(unique), "err", ambiguous)
 		l.resolver.Update(unique)
+		l.persist()
 		return
 	}
 	metrics.SetPointListAmbiguous(0)
 
+	s.clean = true
 	s.entries = entries
 	l.resolver.Update(s.entries)
 	s.etag = result.ETag
@@ -157,10 +162,15 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 	l.mu.Unlock()
 	slog.Info("pointsync: point list updated", "etag", result.ETag, "count", len(s.entries))
 
-	if l.cfg.PersistPath != "" {
-		if err := l.resolver.Persist(l.cfg.PersistPath); err != nil {
-			slog.Warn("pointsync: persist failed", "err", err)
-		}
+	l.persist()
+}
+
+func (l *Loop) persist() {
+	if l.cfg.PersistPath == "" {
+		return
+	}
+	if err := l.resolver.Persist(l.cfg.PersistPath); err != nil {
+		slog.Warn("pointsync: persist failed", "err", err)
 	}
 }
 

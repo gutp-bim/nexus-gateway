@@ -363,10 +363,13 @@ func TestLoop_AmbiguousListKeepsPrevious(t *testing.T) {
 // With no previous list, only the conflicting points are left out.
 func TestLoop_AmbiguousFirstListDropsOnlyConflicts(t *testing.T) {
 	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+	path := filepath.Join(t.TempDir(), "pl.json")
 	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3")})
 	resolver := pointlist.NewSynced(nil)
-	loop := pointsync.New(mock, resolver, pointsync.Config{Interval: time.Hour})
-	syncOnce(t, loop)
+	revalidate := make(chan struct{})
+	loop := pointsync.New(mock, resolver, pointsync.Config{Interval: time.Hour, PersistPath: path}).WithRevalidate(revalidate)
+	go loop.Run(t.Context())
+	<-loop.Ready()
 
 	_, ok := resolver.Resolve("c1", "l1")
 	assert.False(t, ok, "an ambiguous address must not resolve to either point")
@@ -375,6 +378,28 @@ func TestLoop_AmbiguousFirstListDropsOnlyConflicts(t *testing.T) {
 	pid, _ := resolver.Resolve("c1", "l3")
 	assert.Equal(t, "p3", pid)
 	assert.Empty(t, loop.AppliedRevision())
+	restarted := pointlist.NewSynced(nil)
+	require.NoError(t, restarted.Load(path))
+	assert.Len(t, restarted.Snapshot(), 1, "a restart during an outage still has the usable points")
+
+	// Until a clean list has been applied, unrelated corrections keep arriving.
+	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3"), entry("l4", "p4")})
+	revalidate <- struct{}{}
+	require.Eventually(t, func() bool { _, ok := resolver.Resolve("c1", "l4"); return ok }, 2*time.Second, time.Millisecond)
+	assert.EqualValues(t, 1, metrics.PointListAmbiguous())
+}
+
+// Reverting a rejected diff yields a 304, which must clear the alert too.
+func TestLoop_UnchangedClearsAmbiguousGauge(t *testing.T) {
+	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1")})
+	revalidate := make(chan struct{})
+	loop := pointsync.New(mock, pointlist.NewSynced(nil), pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
+	go loop.Run(t.Context())
+	<-loop.Ready()
+	metrics.SetPointListAmbiguous(1)
+	revalidate <- struct{}{}
+	require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == 0 }, 2*time.Second, time.Millisecond)
 }
 
 // A snapshot persisted by an older version may already hold a conflict.

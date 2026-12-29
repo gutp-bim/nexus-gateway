@@ -265,8 +265,9 @@ func (c *HTTPClient) mapDTO(dto gatewayPointDTOJSON) pointlist.Entry {
 	}
 
 	if dto.Native != nil {
-		// Match the local_id convention from csv.go: "objectType,instanceNo"
-		if dto.Native.ObjectType != "" || dto.Native.InstanceNo != "" {
+		// Match the local_id convention from csv.go: "objectType,instanceNo". Both parts
+		// are needed: half an address would be shared by every point missing the other.
+		if dto.Native.ObjectType != "" && dto.Native.InstanceNo != "" {
 			e.LocalID = dto.Native.ObjectType + "," + dto.Native.InstanceNo
 		} else {
 			e.LocalID = dto.LocalID
