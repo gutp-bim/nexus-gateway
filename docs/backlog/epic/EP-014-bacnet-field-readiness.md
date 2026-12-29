@@ -49,7 +49,7 @@ Sizes are relative (S / M / L).
 - [x] **FEAT-061: Truthful BACnet read failures** (S, #251)
   - A cycle in which no configured point returned a value is unhealthy, on both poll paths.
   - Failure logs include the exception type; `TimeoutError` currently logs an empty reason.
-- [ ] **FEAT-062: `status-flags` to quality** (M, #250)
+- [x] **FEAT-062: `status-flags` to quality** (M, #250)
   - Request `statusFlags` with `presentValue` on both poll paths. `read_property_multiple` indexes
     results by object only, so a second property would overwrite the first: key by (object, property).
   - `BACNET_RPM_CHUNK_SIZE` keeps meaning points, but each point now costs two properties. Re-check

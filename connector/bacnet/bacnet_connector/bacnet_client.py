@@ -9,14 +9,18 @@ import logging
 from typing import Callable, Awaitable
 
 from bacpypes3.app import Application, DeviceObject, NetworkPortObject
-from bacpypes3.apdu import ErrorRejectAbortNack
-from bacpypes3.basetypes import ErrorType
+from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
+from bacpypes3.basetypes import ErrorType, PropertyIdentifier, StatusFlags
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import ObjectIdentifier, Null, Real
 
 from bacnet_connector.connector import BACnetClient, describe_error
 
 logger = logging.getLogger(__name__)
+
+_STATUS_FLAGS = str(PropertyIdentifier("statusFlags"))
+# Aborts bacpypes3 raises locally when the device never replied.
+_NO_ANSWER = (AbortReason.tsmTimeout, AbortReason.serverTimeout, AbortReason.noResponse)
 
 _COV_BACKOFF_INITIAL = 5.0   # seconds before first COV retry
 _COV_BACKOFF_CAP = 300.0     # maximum backoff (5 minutes)
@@ -43,6 +47,11 @@ def _to_scalar(raw: object) -> float | str | bool | None:
         return text if text else None
 
 
+def _status_text(raw: object) -> str | None:
+    """Set flags as text, e.g. "fault;out-of-service"; None when clear or unreadable."""
+    return (str(raw) or None) if isinstance(raw, StatusFlags) else None
+
+
 class Bacpypes3Client(BACnetClient):
     """BACnetClient backed by a bacpypes3 Application."""
 
@@ -51,6 +60,8 @@ class Bacpypes3Client(BACnetClient):
         self._read_timeout = read_timeout
         # Map of (address, obj_id) -> (asyncio.Task, cancel_event) for active COV subs.
         self._cov_tasks: dict[tuple[str, str], asyncio.Task] = {}
+        # Addresses that refused presentValue and statusFlags in one request.
+        self._split_status: set[str] = set()
 
     @classmethod
     async def create(cls, local_address: str, read_timeout: float = 5.0) -> "Bacpypes3Client":
@@ -81,17 +92,35 @@ class Bacpypes3Client(BACnetClient):
         device_id: int,
         requests: list[tuple[str, str]],
     ) -> list[tuple[str, float | str | bool | None, str | None]]:
-        # bacpypes3 API: flat alternating list [obj_id, [props], obj_id, [props], ...]
-        parameter_list = []
-        for obj_id, prop_id in requests:
-            parameter_list.append(obj_id)
-            parameter_list.append([prop_id])
-        # ErrorRejectAbortNack is a BaseException (not Exception) so catch it explicitly.
+        """Read each (object, property); the status slot carries the object's
+        status-flags (e.g. "fault;out-of-service") for a presentValue request (#250).
+        """
+        with_status = any(prop_id == "presentValue" for _, prop_id in requests)
+        values: dict[tuple[str, str], object] | None = None
         try:
-            raw = await asyncio.wait_for(
-                self._app.read_property_multiple(Address(address), parameter_list),
-                timeout=self._read_timeout,
-            )
+            if with_status and address not in self._split_status:
+                try:
+                    values = await self._read(address, [
+                        (obj_id, [prop_id, "statusFlags"] if prop_id == "presentValue" else [prop_id])
+                        for obj_id, prop_id in requests
+                    ])
+                except ErrorRejectAbortNack as exc:
+                    if isinstance(exc, AbortPDU) and exc.reason in _NO_ANSWER:
+                        raise  # nobody answered; asking again would only add load
+                    logger.debug("bacnet: combined read from %s refused: %s", address, describe_error(exc))
+            if values is None:
+                # The flags add about half again to the response, so a chunk size
+                # that fitted the device's APDU before may not now. Read them apart:
+                # losing the flags is better than losing the values.
+                values = await self._read(address, [(obj_id, [prop_id]) for obj_id, prop_id in requests])
+                if with_status:
+                    if address not in self._split_status:
+                        self._split_status.add(address)
+                        logger.warning(
+                            "bacnet: %s refused values and status-flags in one request — reading them "
+                            "separately; a lower BACNET_RPM_CHUNK_SIZE may avoid the extra request", address,
+                        )
+                    values.update(await self._read_status(address, requests))
         except asyncio.TimeoutError:
             logger.warning(
                 "bacnet: read from %s timed out after %.0fs (%d points)",
@@ -102,19 +131,42 @@ class Bacpypes3Client(BACnetClient):
             logger.warning("bacnet: device error from %s: %s", address, describe_error(exc))
             return [(obj_id, None, None) for obj_id, _ in requests]
 
-        # Index results by normalized obj_id for lookup
-        results_by_obj: dict[str, float | None] = {}
-        if raw and not isinstance(raw, ErrorRejectAbortNack):
-            for obj_id_result, _prop_id, _index, value in raw:
-                key = str(obj_id_result)
-                results_by_obj[key] = _to_scalar(value)
-
         out = []
-        for obj_id, _prop_id in requests:
-            normalized = str(ObjectIdentifier(obj_id))
-            val = results_by_obj.get(normalized)
-            out.append((obj_id, val, None))
+        for obj_id, prop_id in requests:
+            obj = str(ObjectIdentifier(obj_id))
+            value = _to_scalar(values.get((obj, str(PropertyIdentifier(prop_id)))))
+            status = _status_text(values.get((obj, _STATUS_FLAGS))) if prop_id == "presentValue" else None
+            out.append((obj_id, value, status))
         return out
+
+    async def _read(
+        self, address: str, specs: list[tuple[str, list[str]]],
+    ) -> dict[tuple[str, str], object]:
+        """One ReadPropertyMultiple, as {(object, property): raw value}."""
+        # bacpypes3 API: flat alternating list [obj_id, [props], obj_id, [props], ...]
+        parameter_list: list = []
+        for obj_id, props in specs:
+            parameter_list += [obj_id, props]
+        raw = await asyncio.wait_for(
+            self._app.read_property_multiple(Address(address), parameter_list),
+            timeout=self._read_timeout,
+        )
+        # ErrorRejectAbortNack is a BaseException that bacpypes3 may return or raise.
+        if isinstance(raw, ErrorRejectAbortNack):
+            raise raw
+        return {(str(obj), str(prop)): value for obj, prop, _index, value in raw or []}
+
+    async def _read_status(
+        self, address: str, requests: list[tuple[str, str]],
+    ) -> dict[tuple[str, str], object]:
+        """Status-flags alone; on failure the values already read are kept."""
+        try:
+            return await self._read(
+                address, [(obj_id, ["statusFlags"]) for obj_id, prop_id in requests if prop_id == "presentValue"])
+        except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
+            logger.warning("bacnet: status-flags unavailable from %s, quality is unverified: %s",
+                           address, describe_error(exc))
+            return {}
 
     async def subscribe_cov(
         self,
@@ -157,13 +209,19 @@ class Bacpypes3Client(BACnetClient):
                 async with self._app.change_of_value(addr, oid, lifetime=lifetime) as cov:
                     consecutive_failures = 0
                     backoff = _COV_BACKOFF_INITIAL
+                    value, status = None, None
                     while True:
-                        # get_value() decodes the next PropertyValue from the queue.
+                        # get_value() decodes the next PropertyValue from the queue. A
+                        # notification lists present-value, then status-flags, and is
+                        # queued whole: hold the value until its flags are read.
                         prop_id, prop_value = await cov.get_value()
                         if str(prop_id) == "present-value":
-                            v = _to_scalar(prop_value)
-                            if v is not None:
-                                await callback(obj_id, v, "")
+                            value = _to_scalar(prop_value)
+                        elif str(prop_id) == _STATUS_FLAGS:
+                            status = _status_text(prop_value)
+                        if value is not None and (str(prop_id) == _STATUS_FLAGS or cov.queue.empty()):
+                            await callback(obj_id, value, status or "")
+                            value = None
             except asyncio.CancelledError:
                 return
             except (Exception, ErrorRejectAbortNack) as exc:

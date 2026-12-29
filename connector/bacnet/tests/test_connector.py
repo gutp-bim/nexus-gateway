@@ -491,6 +491,21 @@ def test_bacnet_quality_mapping():
     assert bacnet_quality("unreachable") == "Bad"
     assert bacnet_quality("timeout") == "Bad"
     assert bacnet_quality("unknown-error") == "Uncertain"
+    # status-flags (#250)
+    assert bacnet_quality("fault") == "Bad"
+    assert bacnet_quality("in-alarm;fault;out-of-service") == "Bad"
+    assert bacnet_quality("out-of-service") == "Uncertain"
+    assert bacnet_quality("in-alarm;out-of-service") == "Uncertain"
+    assert bacnet_quality("in-alarm;overridden") == "Good"
+
+
+@pytest.mark.asyncio
+async def test_poll_publishes_faulted_value_as_bad():
+    bacnet = MockBACnetClient(poll_results=[("binaryInput,2", 0.0, "fault")])
+    js = MockJetStream()
+    await Connector(make_config([PointConfig(local_id="binaryInput,2", device_ref="d")]), bacnet, js)._poll_all()
+    event = json.loads(js.published[0][1])
+    assert (event["value"], event["quality"]) == (0.0, "Bad")
 
 
 def test_make_event_local_id_is_not_subject():

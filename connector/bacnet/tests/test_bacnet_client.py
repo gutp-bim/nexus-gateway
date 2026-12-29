@@ -115,6 +115,122 @@ async def test_release_changes_real_bacpypes_priority_array():
     assert obj.priorityArray[9].real == 19.0
 
 
+def _abort(reason):
+    from bacpypes3.apdu import AbortPDU
+    return AbortPDU(reason=reason)
+
+
+class PropertyApp:
+    """Answers ReadPropertyMultiple from {obj: {prop: value}}; ``refuse`` may return an error."""
+
+    def __init__(self, objects, refuse=lambda props: None):
+        self.objects, self.refuse, self.calls = objects, refuse, []
+
+    async def read_property_multiple(self, address, params):
+        from bacpypes3.basetypes import PropertyIdentifier
+        from bacpypes3.primitivedata import ObjectIdentifier
+        specs = list(zip(params[::2], params[1::2]))
+        self.calls.append([props for _, props in specs])
+        error = self.refuse(specs[0][1])
+        if error is not None:
+            return error
+        return [(ObjectIdentifier(o), PropertyIdentifier(p), None, self.objects[o].get(p))
+                for o, props in specs for p in props]
+
+
+PV = [("analogInput,0", "presentValue"), ("binaryInput,2", "presentValue")]
+
+
+def _objects():
+    from bacpypes3.basetypes import StatusFlags
+    return {"analogInput,0": {"presentValue": 21.5, "statusFlags": StatusFlags([0, 0, 0, 0])},
+            "binaryInput,2": {"presentValue": 0, "statusFlags": StatusFlags([0, 1, 0, 1])}}
+
+
+@pytest.mark.asyncio
+async def test_read_returns_status_flags_with_the_value():
+    app = PropertyApp(_objects())
+    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, "fault;out-of-service")]
+    assert len(app.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_object_without_status_flags_still_delivers_its_value():
+    from bacpypes3.basetypes import ErrorType
+    objects = _objects()
+    objects["analogInput,0"]["statusFlags"] = ErrorType(errorClass="property", errorCode="unknownProperty")
+    rows = await Bacpypes3Client(PropertyApp(objects)).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows[0] == ("analogInput,0", 21.5, None)
+
+
+@pytest.mark.asyncio
+async def test_combined_read_refused_falls_back_to_separate_reads():
+    """A chunk whose flags overflow the APDU keeps both values and flags, and the
+    device is not asked for the combined form again."""
+    app = PropertyApp(_objects(), lambda props: _abort("segmentationNotSupported") if len(props) > 1 else None)
+    client = Bacpypes3Client(app)
+    want = [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, "fault;out-of-service")]
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == want
+    assert len(app.calls) == 3
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == want
+    assert len(app.calls) == 5
+
+
+@pytest.mark.asyncio
+async def test_status_read_failure_keeps_values():
+    app = PropertyApp(_objects(), lambda props: _abort("other") if "statusFlags" in props else None)
+    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, None)]
+
+
+@pytest.mark.asyncio
+async def test_unanswered_read_is_not_retried():
+    app = PropertyApp(_objects(), lambda props: _abort("noResponse"))
+    client = Bacpypes3Client(app)
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == [(o, None, None) for o, _ in PV]
+    assert len(app.calls) == 1
+    assert not client._split_status
+
+
+@pytest.mark.asyncio
+async def test_cov_applies_flags_from_the_same_notification():
+    """present-value is queued before status-flags; the value must wait for them."""
+    from contextlib import asynccontextmanager
+    from bacpypes3.basetypes import StatusFlags
+    queue = asyncio.Queue()
+
+    class Cov:
+        def __init__(self):
+            self.queue = queue
+
+        async def get_value(self):
+            return await queue.get()
+
+    class App:
+        @asynccontextmanager
+        async def change_of_value(self, *a, **kw):
+            yield Cov()
+
+    seen = asyncio.Queue()
+
+    async def on_cov(obj_id, value, status):
+        await seen.put((value, status))
+
+    task = asyncio.create_task(Bacpypes3Client(App())._cov_loop("127.0.0.1", "analogInput,0", on_cov, 300))
+    try:
+        for value, flags in ((1.0, [0, 1, 0, 0]), (2.0, [0, 0, 0, 0])):
+            queue.put_nowait(("present-value", value))
+            queue.put_nowait(("status-flags", StatusFlags(flags)))
+        assert await asyncio.wait_for(seen.get(), 2) == (1.0, "fault")
+        assert await asyncio.wait_for(seen.get(), 2) == (2.0, "")
+        queue.put_nowait(("present-value", 3.0))  # a device that sends no flags
+        assert await asyncio.wait_for(seen.get(), 2) == (3.0, "")
+        assert seen.empty()
+    finally:
+        task.cancel()
+
+
 @pytest.mark.asyncio
 async def test_create_client_round_trips_over_udp():
     """create() must yield a client that completes confirmed requests over real
@@ -133,6 +249,9 @@ async def test_create_client_round_trips_over_udp():
     try:
         rows = await client.read_property_multiple("127.0.0.1:47911", 4242, [("analogOutput,3", "presentValue")])
         assert rows == [("analogOutput,3", 20.0, None)]
+        ao.outOfService = True  # bacpypes3 derives statusFlags from it
+        rows = await client.read_property_multiple("127.0.0.1:47911", 4242, [("analogOutput,3", "presentValue")])
+        assert rows == [("analogOutput,3", 20.0, "out-of-service")]
         await asyncio.wait_for(
             client.write_property("127.0.0.1:47911", 4242, "analogOutput,3", "presentValue", 22.5, 8), 5)
         assert ao.presentValue == 22.5
