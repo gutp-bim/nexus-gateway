@@ -104,10 +104,24 @@ async def test_unhealthy_when_no_device_answers():
 
 @pytest.mark.asyncio
 async def test_failure_in_one_loop_ends_the_connector():
-    conn = Connector(config({101: "a", 102: "b"}), Net(), Recorder())
-    conn._poll_device = lambda device: (_ for _ in ()).throw(RuntimeError("bug"))
-    with pytest.raises(RuntimeError):
-        await asyncio.wait_for(conn.run(stop_event=asyncio.Event()), 5)
+    """All of it: the other loops stop, and a write in progress is still answered."""
+    net, cfg = Net(), config({101: "a", 102: "b"})
+    conn, handler = Connector(cfg, net, Recorder()), WriteHandler(cfg, net)
+    poll = conn._poll_device
+
+    async def failing(device):
+        if device == 101:
+            raise RuntimeError("bug")
+        await poll(device)
+    conn._poll_device = failing
+    msg = Msg(102, 1.0)
+    await handler.dispatch(msg)
+    with pytest.raises(RuntimeError, match="bug"):
+        await asyncio.wait_for(conn.run(stop_event=asyncio.Event(), on_stop=handler.stop), 5)
+    assert msg.reply == "ok"
+    reads = net.reads
+    await asyncio.sleep(0.1)
+    assert net.reads == reads
 
 
 @pytest.mark.asyncio
@@ -220,6 +234,10 @@ def test_devices_from_env(env):
     ('{"1": "not an address"}', "[]", {}, "invalid address"),
     ('{"1": "*"}', "[]", {}, "invalid address"),
     ('{"1": "localhost"}', "[]", {}, "invalid address"),
+    ('{"1": "10"}', "[]", {}, "invalid address"),
+    ('{"1": "0x0a"}', "[]", {}, "invalid address"),
+    ('{"1": "192.0.2.1:99999"}', "[]", {}, "invalid address"),
+    ('{"1": "255.255.255.255"}', "[]", {}, "invalid address"),
     ('{"1": "192.0.2.999"}', "[]", {}, "invalid address"),
     ('{"1": "7:0x0a"}', "[]", {}, "network mask"),
     ('{"1": 5}', "[]", {}, "invalid address"),

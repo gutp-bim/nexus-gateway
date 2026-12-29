@@ -76,8 +76,9 @@ def _load_points() -> list[PointConfig]:
     return _parse_points(raw, "BACNET_POINTS_FILE")
 
 
-# [network:]station, where the station is an IPv4 address with optional port or a MAC.
-_STATION = re.compile(r"(\d+:)?(\d+(\.\d+){3}(:\d+)?|0x([0-9A-Fa-f]{2})+|\d+)")
+# IP[:port], or network:station with the station's IP[:port], MAC or MS/TP number.
+_IP_STATION = r"(\d+(?:\.\d+){3})(?::(\d+))?"
+_STATION = re.compile(rf"{_IP_STATION}|\d+:(?:{_IP_STATION}|0x(?:[0-9A-Fa-f]{{2}})+|\d+)")
 
 
 def _parse_devices(raw: str, local_address: str) -> dict[int, str]:
@@ -104,8 +105,13 @@ def _parse_devices(raw: str, local_address: str) -> dict[int, str]:
         if device is None or device in devices:
             raise ConfigError(f"BACNET_DEVICES: {key!r} is not a Device instance, or is listed twice")
         try:
-            if not isinstance(address, str) or not _STATION.fullmatch(address):
+            match = _STATION.fullmatch(address) if isinstance(address, str) else None
+            if not match:
                 raise ValueError("expected IP[:port] or network:station")
+            if ip := match[1] or match[3]:
+                port = int(match[2] or match[4] or 47808)
+                if not 1 <= port <= 65535 or ip in ("0.0.0.0", "255.255.255.255"):
+                    raise ValueError("not the address of one station")
             target = Address(address)
             if target.is_remotestation and "/" not in local_address:
                 raise ValueError("a routed Device needs BACNET_LOCAL_ADDRESS with a network mask, "

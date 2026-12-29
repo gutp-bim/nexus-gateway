@@ -139,25 +139,25 @@ class Connector:
         else:
             polls = [functools.partial(self._poll_device, device) for device in self._device_points]
         self._healthy = not polls  # nothing to poll: the stack is up, so report healthy
-        loops = asyncio.gather(*(self._poll_loop(poll, stop) for poll in polls))
+        loops = [asyncio.create_task(self._poll_loop(poll, stop)) for poll in polls]
         stopped = asyncio.create_task(stop.wait())
         try:
-            if polls:
-                # A loop ends before the stop only with an exception, raised below.
-                await asyncio.wait({loops, stopped}, return_when=asyncio.FIRST_COMPLETED)
-            else:
-                await stopped
+            # A loop ends before the stop only with an exception, raised below.
+            await asyncio.wait({*loops, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            failed = [t for t in loops if t.done() and t.exception()]
             # Let polls in progress finish, but do not wait out a Device that is silent.
-            finishing = [asyncio.create_task(asyncio.wait({loops}, timeout=_STOP_GRACE))]
-            if on_stop is not None and stopped.done():
-                finishing.append(asyncio.create_task(on_stop(_STOP_GRACE)))
+            finishing = [] if on_stop is None else [on_stop(_STOP_GRACE)]
+            if loops and not failed:
+                finishing.append(asyncio.wait(loops, timeout=_STOP_GRACE))
             await asyncio.gather(*finishing)
-            if loops.done():
-                loops.result()
+            for t in loops:
+                if t.done():
+                    t.result()
         finally:
-            for t in (loops, stopped, *self._cov_tasks):
+            tasks = [*loops, stopped, *self._cov_tasks]
+            for t in tasks:
                 t.cancel()
-            await asyncio.gather(loops, stopped, *self._cov_tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
             self._cov_tasks.clear()
             await self._bacnet.close()
             logger.info("bacnet: connector %s stopped", self._cfg.connector_id)
