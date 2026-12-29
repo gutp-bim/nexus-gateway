@@ -216,6 +216,7 @@ NATS_URL=nats://localhost:14222 go run ./cmd/gateway --dev-sim
 | `--cosign-key` | `COSIGN_KEY_FILE` | – | Path to the cosign public key for connector-image signature verification (ADR-0006); empty = keyless |
 | `--cosign-identity` | `COSIGN_IDENTITY` | – | Expected certificate identity for **keyless** cosign verification (ADR-0006) |
 | `--cosign-oidc-issuer` | `COSIGN_OIDC_ISSUER` | – | Expected OIDC issuer for keyless cosign verification (ADR-0006) |
+| `--cosign-github-repository` | `COSIGN_GITHUB_REPOSITORY` | – | Expected GitHub repository (`owner/name`) whose workflow run signed the image, for keyless verification; set it when the identity is a reusable workflow (ADR-0006) |
 
 > **Production (ADR-0006):** set the cosign flags (`--cosign-key`, or `--cosign-identity` + `--cosign-oidc-issuer` for keyless) so every connector image is signature-verified before install/update. With none set, the gateway logs a warning at startup and refuses to install or update connectors whose manifest has `signature_required: true`; other connectors run unverified, which is acceptable for local/dev only.
 

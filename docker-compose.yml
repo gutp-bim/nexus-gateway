@@ -109,6 +109,7 @@ services:
       # verified and locally built connector images are no longer used.
       - COSIGN_IDENTITY=${COSIGN_IDENTITY:-}
       - COSIGN_OIDC_ISSUER=${COSIGN_OIDC_ISSUER:-}
+      - COSIGN_GITHUB_REPOSITORY=${COSIGN_GITHUB_REPOSITORY:-}
       # CONNECTOR_NETWORK tells the gateway which Docker network to attach managed
       # connector containers to so they can reach NATS and other stack services.
       - CONNECTOR_NETWORK=nexus-gateway_default

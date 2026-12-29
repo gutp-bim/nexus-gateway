@@ -25,6 +25,11 @@ type CosignVerifier struct {
 	KeyPath    string // path to cosign public key; empty = keyless
 	Identity   string // expected certificate identity (keyless only)
 	OIDCIssuer string // expected OIDC issuer (keyless only)
+
+	// GitHubRepository is the "owner/name" of the repository whose workflow run signed
+	// the image (keyless only); empty = not checked. If Identity is a reusable workflow,
+	// it does not tell who called it, so without this any caller is accepted.
+	GitHubRepository string
 }
 
 func (v CosignVerifier) Verify(ctx context.Context, imageRef string) error {
@@ -37,6 +42,9 @@ func (v CosignVerifier) Verify(ctx context.Context, imageRef string) error {
 		}
 		if v.OIDCIssuer != "" {
 			args = append(args, "--certificate-oidc-issuer", v.OIDCIssuer)
+		}
+		if v.GitHubRepository != "" {
+			args = append(args, "--certificate-github-workflow-repository", v.GitHubRepository)
 		}
 	}
 	args = append(args, imageRef)
