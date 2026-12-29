@@ -1,0 +1,208 @@
+# Copyright 2026 nexus-gateway contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""One connector serving several BACnet Devices (#209, ADR-0012)."""
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from bacnet_connector.bacnet_client import Bacpypes3Client
+from bacnet_connector.config import Config, ConfigError, PointConfig
+from bacnet_connector.connector import BACnetClient, Connector
+from bacnet_connector.write_handler import WriteHandler
+
+SHARED = "analogOutput,1"  # the object identifier every Device here has
+
+
+def config(devices, **kw):
+    return Config(connector_id="b", nats_url="", bacnet_address="", bacnet_device_id=-1, devices=devices,
+                  points=[PointConfig(SHARED, str(d), writable=True) for d in devices],
+                  **{"poll_interval": 0.02, "cov_enabled": False, **kw})
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+
+    async def publish(self, _subject, data, **_kw):
+        self.events.append(json.loads(data))
+
+    def values(self, device):
+        return [e["value"] for e in self.events if e["device_ref"] == str(device)]
+
+
+class Msg:
+    def __init__(self, device, value=1.0, control_id=None):
+        self.data = json.dumps({"control_id": control_id or f"c-{device}-{value}", "local_id": SHARED,
+                                "device_ref": str(device), "value": value, "priority": 8}).encode()
+        self.replied = asyncio.Event()
+
+    async def respond(self, data):
+        self.reply = json.loads(data)["response"]
+        self.replied.set()
+
+
+class Net(BACnetClient):
+    """Devices by address; "silent" never answers until its request is cancelled."""
+
+    def __init__(self):
+        self.writes = []
+        self.reads = 0
+        self.closed = False
+
+    async def read_property_multiple(self, address, device_id, requests):
+        if address == "silent":
+            await asyncio.Event().wait()
+        self.reads += 1
+        return [(obj, float(device_id), None) for obj, _ in requests]
+
+    async def write_property(self, address, device_id, obj_id, prop_id, value, priority):
+        if address == "silent":
+            await asyncio.Event().wait()
+        if value == 1.0:
+            await asyncio.sleep(0.02)  # let a later write overtake, if it can
+        self.writes.append((address, device_id, value))
+
+    async def close(self):
+        self.closed = True
+
+
+async def until(condition, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.asyncio
+async def test_silent_device_does_not_stall_the_others():
+    net, js, stop = Net(), Recorder(), asyncio.Event()
+    conn = Connector(config({101: "a", 102: "silent", 103: "c"}, read_timeout=0.05), net, js)
+    conn_task = asyncio.create_task(conn.run(stop_event=stop))
+    await until(lambda: len(js.values(101)) >= 3 and len(js.values(103)) >= 3)
+    assert set(js.values(101)) == {101.0} and set(js.values(103)) == {103.0}
+    assert js.values(102) == []
+    assert conn.healthy()
+    stop.set()
+    await asyncio.wait_for(conn_task, 5)  # and does not hold up the shutdown
+    assert net.closed
+
+
+@pytest.mark.asyncio
+async def test_unhealthy_when_no_device_answers():
+    class Dead(Net):
+        async def read_property_multiple(self, address, device_id, requests):
+            return [(obj, None, None) for obj, _ in requests]
+    conn = Connector(config({101: "a", 102: "b"}), Dead(), Recorder())
+    await conn._poll_all()
+    assert not conn.healthy()
+
+
+@pytest.mark.asyncio
+async def test_failure_in_one_loop_ends_the_connector():
+    conn = Connector(config({101: "a", 102: "b"}), Net(), Recorder())
+    conn._poll_device = lambda device: (_ for _ in ()).throw(RuntimeError("bug"))
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(conn.run(stop_event=asyncio.Event()), 5)
+
+
+@pytest.mark.asyncio
+async def test_writes_reach_the_named_device_in_order():
+    net = Net()
+    handler = WriteHandler(config({101: "a", 102: "silent", 103: "c"}, write_timeout=0.5), net)
+    stuck, first, second = Msg(102), Msg(101, 1.0), Msg(101, 2.0)
+    unknown, unnamed = Msg(104), Msg("ahu-01")
+    for msg in (stuck, first, second, unknown, unnamed):
+        await handler.dispatch(msg)
+    await asyncio.wait_for(asyncio.gather(*(m.replied.wait() for m in (first, second, unknown, unnamed))), 0.4)
+    assert net.writes == [("a", 101, 1.0), ("a", 101, 2.0)]
+    assert not stuck.replied.is_set()
+    assert (unknown.reply, unnamed.reply) == ("not_writable", "not_writable")
+    await handler.drain()
+    assert stuck.reply == "timeout"
+
+
+@pytest.fixture
+def env(monkeypatch):
+    monkeypatch.setenv("CONNECTOR_ID", "b")
+    for key in ("BACNET_ADDRESS", "BACNET_DEVICE_ID", "BACNET_POINTS", "BACNET_POINTS_FILE", "BACNET_CLOCK_CONFIG_FILE"):
+        monkeypatch.delenv(key, raising=False)
+    return monkeypatch.setenv
+
+
+def test_devices_from_env(env):
+    env("BACNET_DEVICES", '{"101": "192.0.2.1", "102": "192.0.2.2:47809", "103": "7:0x0a"}')
+    env("BACNET_POINTS", json.dumps([{"local_id": SHARED, "device_ref": d} for d in ("101", "102")]
+                                    + [{"local_id": "x", "release_of": SHARED}]))
+    cfg = Config.from_env()
+    assert cfg.devices == {101: "192.0.2.1", 102: "192.0.2.2:47809", 103: "7:0x0a"}
+    assert [cfg.point_device(p) for p in cfg.points[:2]] == [101, 102]
+
+
+@pytest.mark.parametrize("devices,points,extra,message", [
+    ("[]", "[]", {}, "non-empty JSON object"),
+    ("{", "[]", {}, "invalid JSON"),
+    ('{"ahu": "192.0.2.1"}', "[]", {}, "not a Device instance"),
+    ('{"4194303": "192.0.2.1"}', "[]", {}, "not a Device instance"),
+    ('{"1": "192.0.2.1", "1": "192.0.2.2"}', "[]", {}, "listed twice"),
+    ('{"1": "192.0.2.1", "01": "192.0.2.2"}', "[]", {}, "listed twice"),
+    ('{"1": "192.0.2.1", "2": "192.0.2.1:47808"}', "[]", {}, "same address"),
+    ('{"1": "not an address"}', "[]", {}, "invalid address"),
+    ('{"1": "*"}', "[]", {}, "invalid address"),
+    ('{"1": 5}', "[]", {}, "invalid address"),
+    ('{"1": "192.0.2.1"}', '[{"local_id": "x", "device_ref": "2"}]', {}, "not in BACNET_DEVICES"),
+    ('{"1": "192.0.2.1"}', '[{"local_id": "x"}]', {}, "not in BACNET_DEVICES"),
+    ('{"1": "192.0.2.1"}', '[{"local_id": "x", "device_ref": "1"}, {"local_id": "x", "device_ref": "01"}]', {}, "twice"),
+    ('{"1": "192.0.2.1"}', "[]", {"BACNET_ADDRESS": "192.0.2.1"}, "cannot be combined"),
+    ('{"1": "192.0.2.1"}', "[]", {"BACNET_CLOCK_CONFIG_FILE": "/x"}, "cannot be combined"),
+])
+def test_bad_devices_are_refused(env, devices, points, extra, message):
+    env("BACNET_DEVICES", devices)
+    env("BACNET_POINTS", points)
+    for key, value in extra.items():
+        env(key, value)
+    with pytest.raises(ConfigError, match=message):
+        Config.from_env()
+
+
+@pytest.mark.asyncio
+async def test_two_devices_sharing_an_object_identifier_over_udp():
+    """Poll, COV and write against two real bacpypes3 Devices, plus one that is absent."""
+    from bacpypes3.app import Application, DeviceObject, NetworkPortObject
+    from bacpypes3.local.analog import AnalogOutputObject
+
+    def device(instance, port, value):
+        ao = AnalogOutputObject(objectIdentifier=("analogOutput", 1), objectName="sp", presentValue=value,
+                                relinquishDefault=value, units="degreesCelsius", covIncrement=0.1)
+        app = Application.from_object_list([
+            DeviceObject(objectIdentifier=("device", instance), objectName=f"dut-{instance}", vendorIdentifier=999,
+                         maxApduLengthAccepted=1476, segmentationSupported="noSegmentation",
+                         apduTimeout=3000, apduSegmentTimeout=1500, numberOfApduRetries=0),
+            NetworkPortObject(f"127.0.0.1/8:{port}", objectIdentifier=("network-port", 1), objectName="NP"), ao])
+        return SimpleNamespace(app=app, ao=ao)
+
+    one, two = device(101, 47921, 10.0), device(102, 47922, 20.0)
+    cfg = config({101: "127.0.0.1:47921", 102: "127.0.0.1:47922", 103: "127.0.0.1:47923"},
+                 poll_interval=60, read_timeout=2, cov_enabled=True)
+    client = await Bacpypes3Client.create("127.0.0.1/8:47924", read_timeout=2)
+    js, stop, handler = Recorder(), asyncio.Event(), WriteHandler(cfg, client)
+    running = asyncio.create_task(Connector(cfg, client, js).run(stop_event=stop))
+    try:
+        await until(lambda: js.values(101) and js.values(102))
+        assert (js.values(101)[0], js.values(102)[0]) == (10.0, 20.0)
+        msg = Msg(102, 25.0)
+        await handler.dispatch(msg)
+        await asyncio.wait_for(msg.replied.wait(), 5)
+        assert msg.reply == "ok"
+        assert (one.ao.presentValue, two.ao.presentValue) == (10.0, 25.0)
+        # The interval is 60 s, so this update can only be the COV notification.
+        await until(lambda: 25.0 in js.values(102))
+        assert set(js.values(101)) == {10.0} and js.values(103) == []
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, 10)
+        one.app.close()
+        two.app.close()

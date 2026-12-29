@@ -77,7 +77,7 @@ async def _run(cfg: Config) -> None:
     connector = Connector(cfg, bacnet, js)
     managed = ManagedRuntime(cfg, connector, nc, handler) if cfg.managed_session else None
     cmd_subject = f"cmd.bacnet.{cfg.connector_id}"
-    sub = await nc.subscribe(cmd_subject, cb=managed.command if managed else handler.handle)
+    sub = await nc.subscribe(cmd_subject, cb=managed.command if managed else handler.dispatch)
     runtime_sub = None
     if managed:
         runtime_sub = await nc.subscribe(f"cfg.bacnet.{cfg.connector_id}.runtime", cb=managed.control)
@@ -96,6 +96,7 @@ async def _run(cfg: Config) -> None:
             await sub.unsubscribe()
             if runtime_sub is not None:
                 await runtime_sub.unsubscribe()
+            await handler.drain()
         finally:
             await nc.drain()
 

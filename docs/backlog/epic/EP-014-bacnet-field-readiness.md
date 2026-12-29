@@ -97,7 +97,7 @@ the gateway owns a static device-instance-to-address table.
 - [x] **FEAT-069: Device-aware resolution** (M). `Resolver.Resolve` takes only connector and local id
       today. Cover the Normalizer, control dispatch, persisted-snapshot upgrade and replay of retained
       events. Relax FEAT-066 to the new key.
-- [ ] **FEAT-070: One connector, many Devices** (L). Address table, per-Device chunking, COV, writes
+- [x] **FEAT-070: One connector, many Devices** (L). Address table, per-Device chunking, COV, writes
       and health; one dead Device must not stall the others. Includes an E2E with two simulated
       Devices sharing an object identifier.
 

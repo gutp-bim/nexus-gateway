@@ -14,7 +14,7 @@ An object identifier such as `analogValue,1` is unique only within one BACnet De
 
 **4. Duplicates are judged on the same key.** Points on different known Devices may share a `local_id`. A point without an instance conflicts with any other point that has its `local_id`. A conflict holds back every point with that `local_id`, on any Device, except those already working (ADR-0003): an event without an instance could otherwise resolve to the one that remained.
 
-**5. The gateway side owns a static table from Device instance to BACnet address**, in the connector's configuration. Who-Is/I-Am results may suggest entries but are never the source of truth, in line with ADR-0003. Moving the table to Building OS later is not ruled out.
+**5. The gateway side owns a static table from Device instance to BACnet address**, in the connector's configuration (`BACNET_DEVICES`). Who-Is/I-Am results may suggest entries but are never the source of truth, in line with ADR-0003. Moving the table to Building OS later is not ruled out.
 
 **6. The BACnet connector names the Device it read, and only writes to the Device a command names.** Every event carries the instance of the Device that was read, whatever reference the point configuration has. A command whose `device_ref` is an instance the connector does not serve is refused.
 

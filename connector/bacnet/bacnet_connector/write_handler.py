@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 
-from bacnet_connector.command import ControlCommand, WriteReply, device_instance
+from bacnet_connector.command import ControlCommand, WriteReply
 from bacnet_connector.config import Config
 from bacnet_connector.connector import BACnetClient
 from bacnet_connector.write_value import WriteValueError, coerce_write_value
@@ -27,8 +28,25 @@ class WriteHandler:
     def __init__(self, cfg: Config, bacnet: BACnetClient) -> None:
         self._cfg = cfg
         self._bacnet = bacnet
-        self._point_map = {pt.local_id: pt for pt in cfg.points if not pt.release_of}
+        self._point_map = {(cfg.point_device(pt), pt.local_id): pt for pt in cfg.points if not pt.release_of}
         self._dedup: dict[str, WriteReply] = {}
+        # Writes to one Device stay in order; a dead Device does not delay the others.
+        self._locks: defaultdict[int | None, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._tasks: set[asyncio.Task] = set()
+
+    async def dispatch(self, msg: object) -> None:
+        """NATS callback: handle without holding up the next command.
+
+        The client awaits each callback before it delivers the next message.
+        """
+        task = asyncio.create_task(self.handle(msg))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def drain(self) -> None:
+        """Let commands in progress send their reply."""
+        if self._tasks:
+            await asyncio.wait(self._tasks, timeout=self._cfg.write_timeout)
 
     async def handle(self, msg: object) -> None:
         """Process one command message and reply via msg.respond()."""
@@ -53,19 +71,21 @@ class WriteHandler:
             return
 
         self._dedup[cmd.control_id] = None  # type: ignore[assignment]  # reserve slot
-        result = await self._execute(cmd)
+        device = self._cfg.device_of(cmd.device_ref)
+        async with self._locks[device]:
+            result = await self._execute(cmd, device)
         self._cache(cmd.control_id, result)
         await msg.respond(result.encode())  # type: ignore[union-attr]
 
-    async def _execute(self, cmd: ControlCommand) -> WriteReply:
-        pt = self._point_map.get(cmd.local_id)
-        if pt is None or not pt.writable:
+    async def _execute(self, cmd: ControlCommand, device: int | None) -> WriteReply:
+        # Object identifiers repeat across Devices: never write to another one (ADR-0012).
+        if device is None:
+            logger.warning("bacnet: refused write control_id=%s: this connector does not serve device_ref %r (%s)",
+                           cmd.control_id, cmd.device_ref, cmd.local_id)
             return WriteReply(success=False, response="not_writable")
 
-        # Object identifiers repeat across Devices: never write to another one (ADR-0012).
-        if device_instance(cmd.device_ref) not in (None, self._cfg.bacnet_device_id):
-            logger.warning("bacnet: refused write control_id=%s: %s is on device %s, this connector serves %s",
-                           cmd.control_id, cmd.local_id, cmd.device_ref, self._cfg.bacnet_device_id)
+        pt = self._point_map.get((device, cmd.local_id))
+        if pt is None or not pt.writable:
             return WriteReply(success=False, response="not_writable")
 
         priority = cmd.priority if cmd.priority > 0 else self._cfg.default_write_priority
@@ -81,8 +101,8 @@ class WriteHandler:
         try:
             await asyncio.wait_for(
                 self._bacnet.write_property(
-                    self._cfg.bacnet_address,
-                    self._cfg.bacnet_device_id,
+                    self._cfg.address_of(device),
+                    device,
                     cmd.local_id,
                     "presentValue",
                     value,

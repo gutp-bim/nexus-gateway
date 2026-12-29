@@ -11,7 +11,7 @@ from dataclasses import dataclass
 def device_instance(device_ref: str) -> int | None:
     """Read a device_ref as a BACnet Device instance; other text names no Device (ADR-0012)."""
     ref = device_ref.strip()
-    if not (ref.isascii() and ref.isdigit()) or int(ref) > 4194303:
+    if not (ref.isascii() and ref.isdigit()) or int(ref) > 4194302:  # 4194303 is the wildcard
         return None
     return int(ref)
 

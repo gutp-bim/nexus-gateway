@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import functools
 import logging
 import math
 import time
@@ -75,7 +75,7 @@ class BACnetClient:
 
 
 class Connector:
-    """Connects to a BACnet device, polls points, and publishes Common Events.
+    """Connects to BACnet devices, polls points, and publishes Common Events.
 
     Dependencies are injected so tests can stub the BACnet and NATS layers.
     """
@@ -91,15 +91,20 @@ class Connector:
         self._js = js
         self._subject = f"evt.bacnet.{cfg.connector_id}"
         self._read_points = [pt for pt in cfg.points if not pt.release_of]
-        self._point_map = {pt.local_id: pt for pt in self._read_points}
+        self._point_map = {(cfg.point_device(pt), pt.local_id): pt for pt in self._read_points}
+        self._device_points: dict[int, list[PointConfig]] = {}
+        for pt in self._read_points:
+            self._device_points.setdefault(cfg.point_device(pt), []).append(pt)
         self._cov_tasks: list[asyncio.Task] = []
-        # Device-reachability proxy for health: True once the most recent poll
-        # cycle returned at least one point value (or there are no points).
+        # Whether the most recent poll of each Device returned at least one value. The
+        # connector is healthy while any Device does (or there are no points): one dead
+        # Device must not get a connector restarted that serves the others.
+        self._reachable: dict[int, bool] = {}
         self._healthy = False
-        # Rate-limit state for the non-numeric-value WARNING: local_id → last warn
+        # Rate-limit state for the non-numeric-value WARNING: (device, local_id) → last warn
         # monotonic timestamp.
         self._bad_value_warn_window = self.BAD_VALUE_WARN_WINDOW_SEC
-        self._last_bad_value_warn: dict[str, float] = {}
+        self._last_bad_value_warn: dict[tuple[int, str], float] = {}
         self._last_clock: dict[str, float] = {}
         # Without authenticated run context a backwards clock cannot be assigned
         # to a new run. Keep it uncertain for this connector lifetime.
@@ -110,52 +115,71 @@ class Connector:
         return self._healthy
 
     async def run(self, *, stop_event: asyncio.Event | None = None) -> None:
-        """Poll all points once, then set up COV subscriptions and keep polling.
+        """Poll and subscribe to every Device until stop_event is set (or forever if None).
 
-        Runs until stop_event is set (or forever if stop_event is None).
+        Each Device has its own loop, so one that does not answer never delays the others.
         """
-        logger.info("bacnet: connector %s starting", self._cfg.connector_id)
+        logger.info("bacnet: connector %s starting (%d devices)",
+                    self._cfg.connector_id, len(self._device_points))
+        stop = stop_event if stop_event is not None else asyncio.Event()
+        if self._cfg.clocks:
+            polls = [(self._poll_with_clocks, self._read_points)]
+        else:
+            polls = [(functools.partial(self._poll_device, device), points)
+                     for device, points in self._device_points.items()]
+        self._healthy = not polls  # nothing to poll: the stack is up, so report healthy
+        loops = asyncio.gather(*(self._poll_loop(poll, points, stop) for poll, points in polls))
+        stopped = asyncio.create_task(stop.wait())
+        try:
+            if polls:
+                # A loop ends before the stop only with an exception, raised below.
+                await asyncio.wait({loops, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            else:
+                await stopped
+            # Let polls in progress finish, but do not wait out a Device that is silent.
+            await asyncio.wait({loops}, timeout=self._cfg.read_timeout + _CLIENT_DEADLINE_MARGIN)
+            if loops.done():
+                loops.result()
+        finally:
+            for t in (loops, stopped, *self._cov_tasks):
+                t.cancel()
+            await asyncio.gather(loops, stopped, *self._cov_tasks, return_exceptions=True)
+            self._cov_tasks.clear()
+            await self._bacnet.close()
+            logger.info("bacnet: connector %s stopped", self._cfg.connector_id)
 
+    async def _poll_loop(self, poll: Callable[[], Awaitable[None]], points: list[PointConfig],
+                         stop: asyncio.Event) -> None:
         # Initial full poll so we have values immediately on startup.
-        await self._poll_all()
+        await poll()
 
         # Subscribe to COV for every point — tasks are cancelled on shutdown.
         # Skipped in poll-only mode: thousands of long-lived COV sessions can
         # overwhelm a device, so large deployments rely on periodic polling alone.
         if self._cfg.cov_enabled:
-            for pt in self._read_points:
-                task = asyncio.create_task(
-                    self._subscribe_cov(pt),
-                    name=f"cov-{pt.local_id}",
-                )
-                self._cov_tasks.append(task)
+            for pt in points:
+                self._cov_tasks.append(asyncio.create_task(self._subscribe_cov(pt), name=f"cov-{pt.local_id}"))
 
         # Periodic poll loop — keeps values fresh even when COV subscriptions lapse.
-        # Uses stop_event.wait() with a timeout so shutdown is immediate.
-        try:
-            while True:
-                if stop_event is not None:
-                    try:
-                        await asyncio.wait_for(
-                            stop_event.wait(),
-                            timeout=self._cfg.poll_interval,
-                        )
-                        break  # stop_event fired
-                    except asyncio.TimeoutError:
-                        pass  # poll interval elapsed, continue
-                else:
-                    await asyncio.sleep(self._cfg.poll_interval)
-                await self._poll_all()
-        finally:
-            for t in self._cov_tasks:
-                t.cancel()
-            await asyncio.gather(*self._cov_tasks, return_exceptions=True)
-            self._cov_tasks.clear()
-            await self._bacnet.close()
-            logger.info("bacnet: connector %s stopped", self._cfg.connector_id)
+        # Uses stop.wait() with a timeout so shutdown is immediate.
+        while True:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self._cfg.poll_interval)
+                return
+            except asyncio.TimeoutError:
+                await poll()
 
     async def _poll_all(self) -> None:
-        """Poll all points and publish events.
+        """One poll of everything; the managed runtime calls this itself."""
+        if self._cfg.clocks:
+            await self._poll_with_clocks()
+            return
+        if not self._device_points:
+            self._healthy = True
+        await asyncio.gather(*(self._poll_device(device) for device in self._device_points))
+
+    async def _poll_device(self, device: int) -> None:
+        """Poll all points of one Device and publish events.
 
         Points are read in chunks of ``rpm_chunk_size`` rather than a single
         ReadPropertyMultiple: a response for many points can overflow the device's
@@ -163,16 +187,7 @@ class Connector:
         "segmentation-not-supported". A failed chunk is logged and skipped so the
         remaining chunks still publish.
         """
-        if self._cfg.clocks:
-            await self._poll_with_clocks()
-            return
-        if not self._read_points:
-            # Nothing to poll (no points, or only virtual release points) — the
-            # stack is up, so report healthy.
-            self._healthy = True
-            return
-
-        requests = [(pt.local_id, "presentValue") for pt in self._read_points]
+        requests = [(pt.local_id, "presentValue") for pt in self._device_points[device]]
         chunk_size = self._cfg.rpm_chunk_size
         any_success = False
         for start in range(0, len(requests), chunk_size):
@@ -183,34 +198,38 @@ class Connector:
             observed_at = utc_now_rfc3339()
             try:
                 results = await self._bacnet.read_property_multiple(
-                    self._cfg.bacnet_address,
-                    self._cfg.bacnet_device_id,
-                    chunk,
+                    self._cfg.address_of(device), device, chunk,
                 )
             except Exception as exc:
                 logger.warning(
-                    "bacnet: poll chunk [%d:%d] failed: %s",
-                    start, start + len(chunk), describe_error(exc),
+                    "bacnet: device %d poll chunk [%d:%d] failed: %s",
+                    device, start, start + len(chunk), describe_error(exc),
                 )
                 continue
 
             for obj_id, value, status in results:
-                pt = self._point_map.get(obj_id)
+                pt = self._point_map.get((device, obj_id))
                 if pt is None:
                     # Unconfigured point — skip silently (not our concern).
                     continue
                 if value is None:
                     # A configured point returned a non-numeric/None value. Warn
-                    # (naming the point) but rate-limit per local_id so a
+                    # (naming the point) but rate-limit per point so a
                     # persistently-bad point does not flood the logs; still skip.
-                    self._warn_bad_value(pt.local_id, status)
+                    self._warn_bad_value(device, pt.local_id, status)
                     continue
                 any_success = True
                 await self._publish(pt, value, bacnet_quality(status), timestamp=observed_at)
 
-        # A cycle is healthy only if some configured point returned a value: the
+        # A Device is reachable only if some configured point returned a value: the
         # client reports a timeout or device error as rows of None, not an exception.
-        self._healthy = any_success
+        if self._reachable.get(device) != any_success:
+            if any_success:
+                logger.info("bacnet: device %d is answering", device)
+            else:
+                logger.warning("bacnet: device %d returned no values", device)
+        self._reachable[device] = any_success
+        self._healthy = any(self._reachable.values())
 
     async def _read_clock(self, clock: ClockConfig) -> float | None:
         """Probe read permission/presence and units on every boundary; no cache.
@@ -281,10 +300,10 @@ class Connector:
                     if obj_id not in chunk_ids:
                         continue
                     if value is None:
-                        self._warn_bad_value(obj_id, status)
+                        self._warn_bad_value(self._cfg.bacnet_device_id, obj_id, status)
                         continue
                     any_success = True
-                    pending.append((self._point_map[obj_id], value, bacnet_quality(status), observed_at))
+                    pending.append((self._point_map[self._cfg.bacnet_device_id, obj_id], value, bacnet_quality(status), observed_at))
             except Exception as exc:
                 logger.warning("bacnet: clocked poll chunk [%d:%d] failed: %s", start, start + len(points), describe_error(exc))
             await boundary()
@@ -313,21 +332,21 @@ class Connector:
             await self._publish(pt, value, quality, attributes.get(pt.local_id), timestamp, (started_at, ended_at))
         self._healthy = any_success
 
-    def _warn_bad_value(self, local_id: str, status: str | None) -> None:
+    def _warn_bad_value(self, device: int, local_id: str, status: str | None) -> None:
         """Emit a rate-limited WARNING for a configured point with no numeric value.
 
         At most one WARNING per ``self._bad_value_warn_window`` seconds per
-        ``local_id`` (monotonic clock), so a persistently-bad point stays visible
+        point (monotonic clock), so a persistently-bad point stays visible
         without flooding the logs.
         """
         now = time.monotonic()
-        last = self._last_bad_value_warn.get(local_id)
+        last = self._last_bad_value_warn.get((device, local_id))
         if last is not None and (now - last) < self._bad_value_warn_window:
             return
-        self._last_bad_value_warn[local_id] = now
+        self._last_bad_value_warn[device, local_id] = now
         logger.warning(
-            "bacnet: point %s returned no numeric value (status=%s) — skipping",
-            local_id, status,
+            "bacnet: point %s of device %d returned no numeric value (status=%s) — skipping",
+            local_id, device, status,
         )
 
     async def _subscribe_cov(self, pt: PointConfig) -> None:
@@ -335,11 +354,12 @@ class Connector:
         async def on_cov(obj_id: str, value: float | str | bool, status: str) -> None:
             await self._publish(pt, value, bacnet_quality(status))
 
+        device = self._cfg.point_device(pt)
         while True:
             try:
                 await self._bacnet.subscribe_cov(
-                    self._cfg.bacnet_address,
-                    self._cfg.bacnet_device_id,
+                    self._cfg.address_of(device),
+                    device,
                     pt.local_id,
                     callback=on_cov,
                 )
@@ -348,8 +368,8 @@ class Connector:
                 return
             except Exception as exc:
                 logger.warning(
-                    "bacnet: COV subscribe failed for %s, retrying in 30s: %s",
-                    pt.local_id, describe_error(exc),
+                    "bacnet: COV subscribe failed for %s of device %d, retrying in 30s: %s",
+                    pt.local_id, device, describe_error(exc),
                 )
                 await asyncio.sleep(30)
 
@@ -361,7 +381,7 @@ class Connector:
             local_id=pt.local_id,
             # Always the Device that was read, whatever the configured reference says:
             # the gateway tells Devices apart by it (ADR-0012).
-            device_ref=str(self._cfg.bacnet_device_id),
+            device_ref=str(self._cfg.point_device(pt)),
             value=value,
             unit=pt.unit,
             quality=quality,

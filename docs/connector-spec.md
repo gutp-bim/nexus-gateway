@@ -391,6 +391,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
 | `BACNET_DEVICE_ID` | — | BACnet device instance number. Must match the Point List: it is published as `device_ref` in every event. |
+| `BACNET_DEVICES` | _(empty)_ | Serves several Devices from one connector: a JSON object from Device instance to address, e.g. `{"1001":"192.0.2.10","1002":"192.0.2.11:47809","1003":"7:0x0a"}`. Replaces `BACNET_ADDRESS` and `BACNET_DEVICE_ID`. Every point then needs a `device_ref` that is one of these instances. Each Device is polled in its own loop, and `/health` is ok while at least one answers; the log names a Device that stops answering. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
 | `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
