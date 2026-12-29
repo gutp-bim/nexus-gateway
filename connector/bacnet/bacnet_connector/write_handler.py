@@ -33,6 +33,7 @@ class WriteHandler:
         # Writes to one Device stay in order; a dead Device does not delay the others.
         self._locks: defaultdict[int | None, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._tasks: set[asyncio.Task] = set()
+        self._stopping = False
 
     async def dispatch(self, msg: object) -> None:
         """NATS callback: handle without holding up the next command.
@@ -43,10 +44,15 @@ class WriteHandler:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def drain(self) -> None:
-        """Let commands in progress send their reply."""
+    async def stop(self, grace: float) -> None:
+        """Answer every accepted command: writes in progress get ``grace`` seconds to
+        finish, and those still waiting for their Device are not started."""
+        self._stopping = True
         if self._tasks:
-            await asyncio.wait(self._tasks, timeout=self._cfg.write_timeout)
+            _, late = await asyncio.wait(self._tasks, timeout=grace)
+            for task in late:
+                task.cancel()
+            await asyncio.gather(*late, return_exceptions=True)
 
     async def handle(self, msg: object) -> None:
         """Process one command message and reply via msg.respond()."""
@@ -72,8 +78,14 @@ class WriteHandler:
 
         self._dedup[cmd.control_id] = None  # type: ignore[assignment]  # reserve slot
         device = self._cfg.device_of(cmd.device_ref)
-        async with self._locks[device]:
-            result = await self._execute(cmd, device)
+        result = WriteReply(success=False, response="device_error: connector is stopping")
+        try:
+            async with self._locks[device]:
+                if not self._stopping:
+                    result = WriteReply(success=False, response="timeout")  # if cancelled from here on
+                    result = await self._execute(cmd, device)
+        except asyncio.CancelledError:
+            pass  # stop() ran out of patience; still reply
         self._cache(cmd.control_id, result)
         await msg.respond(result.encode())  # type: ignore[union-attr]
 
@@ -130,6 +142,9 @@ class WriteHandler:
 
     def _cache(self, control_id: str, result: WriteReply) -> None:
         if len(self._dedup) >= _DEDUP_MAX:
-            # Evict the oldest entry (insertion-ordered dict, Python 3.7+)
-            del self._dedup[next(iter(self._dedup))]
+            # Evict the oldest finished entry (insertion-ordered dict). One still in
+            # progress (None) must stay, or a retry would write a second time.
+            oldest = next((key for key, reply in self._dedup.items() if reply is not None), None)
+            if oldest is not None:
+                del self._dedup[oldest]
         self._dedup[control_id] = result

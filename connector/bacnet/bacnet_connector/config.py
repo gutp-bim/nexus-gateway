@@ -101,7 +101,7 @@ def _parse_devices(raw: str) -> dict[int, str]:
             target = Address(address)
             if not (target.is_localstation or target.is_remotestation):
                 raise ValueError("not the address of one station")
-        except ValueError as exc:
+        except (ValueError, RuntimeError) as exc:  # RuntimeError: unresolvable host name
             raise ConfigError(f"BACNET_DEVICES[{key}]: invalid address {address!r}: {exc}") from None
         # Two Devices at one address would be one device read under two names.
         other = addresses.setdefault(str(target), device)

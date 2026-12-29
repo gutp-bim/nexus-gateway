@@ -78,9 +78,10 @@ async def until(condition, timeout=5.0):
 
 
 @pytest.mark.asyncio
-async def test_silent_device_does_not_stall_the_others():
+async def test_silent_device_does_not_stall_the_others(monkeypatch):
     net, js, stop = Net(), Recorder(), asyncio.Event()
-    conn = Connector(config({101: "a", 102: "silent", 103: "c"}, read_timeout=0.05), net, js)
+    monkeypatch.setattr("bacnet_connector.connector._STOP_GRACE", 0.05)
+    conn = Connector(config({101: "a", 102: "silent", 103: "c"}), net, js)
     conn_task = asyncio.create_task(conn.run(stop_event=stop))
     await until(lambda: len(js.values(101)) >= 3 and len(js.values(103)) >= 3)
     assert set(js.values(101)) == {101.0} and set(js.values(103)) == {103.0}
@@ -121,8 +122,66 @@ async def test_writes_reach_the_named_device_in_order():
     assert net.writes == [("a", 101, 1.0), ("a", 101, 2.0)]
     assert not stuck.replied.is_set()
     assert (unknown.reply, unnamed.reply) == ("not_writable", "not_writable")
-    await handler.drain()
-    assert stuck.reply == "timeout"
+    queued = Msg(102, 2.0)
+    await handler.dispatch(queued)
+    await handler.stop(0.05)
+    assert (stuck.reply, queued.reply) == ("timeout", "device_error: connector is stopping")
+
+
+@pytest.mark.asyncio
+async def test_write_in_progress_at_shutdown_completes_before_the_client_closes():
+    class Net2(Net):
+        async def write_property(self, *args):
+            await super().write_property(*args)
+            assert not self.closed
+    net, stop = Net2(), asyncio.Event()
+    cfg = config({101: "a"})
+    handler = WriteHandler(cfg, net)
+    running = asyncio.create_task(Connector(cfg, net, Recorder()).run(stop_event=stop, on_stop=handler.stop))
+    msg = Msg(101, 1.0)
+    await handler.dispatch(msg)
+    await asyncio.sleep(0)
+    stop.set()
+    await asyncio.wait_for(running, 5)
+    assert msg.reply == "ok"
+    assert net.closed
+
+
+@pytest.mark.asyncio
+async def test_retry_of_a_write_in_progress_is_recognised_after_many_others(monkeypatch):
+    monkeypatch.setattr("bacnet_connector.write_handler._DEDUP_MAX", 2)
+    handler = WriteHandler(config({101: "a", 102: "silent"}), Net())
+    first, retry = Msg(102, control_id="x"), Msg(102, control_id="x")
+    await handler.dispatch(first)
+    await asyncio.sleep(0)  # let it start
+    for i in range(5):
+        msg = Msg(101, 2.0, control_id=f"other-{i}")
+        await handler.handle(msg)
+    await handler.handle(retry)
+    assert retry.reply == "in_flight"
+    await handler.stop(0)
+
+
+@pytest.mark.asyncio
+async def test_cov_is_renewed_when_a_device_comes_back():
+    class Flaky(Net):
+        up = False
+        subscribed = 0
+
+        async def read_property_multiple(self, address, device_id, requests):
+            return [(obj, 1.0 if self.up else None, None) for obj, _ in requests]
+
+        async def subscribe_cov(self, *_args, **_kw):
+            self.subscribed += 1
+    net, stop = Flaky(), asyncio.Event()
+    running = asyncio.create_task(Connector(config({101: "a"}, cov_enabled=True), net, Recorder()).run(stop_event=stop))
+    await until(lambda: net.subscribed == 1)
+    net.up = True
+    await until(lambda: net.subscribed == 2)
+    await asyncio.sleep(0.1)  # several more polls
+    assert net.subscribed == 2
+    stop.set()
+    await running
 
 
 @pytest.fixture
@@ -152,6 +211,7 @@ def test_devices_from_env(env):
     ('{"1": "192.0.2.1", "2": "192.0.2.1:47808"}', "[]", {}, "same address"),
     ('{"1": "not an address"}', "[]", {}, "invalid address"),
     ('{"1": "*"}', "[]", {}, "invalid address"),
+    ('{"1": "no-such-host.invalid"}', "[]", {}, "invalid address"),
     ('{"1": 5}', "[]", {}, "invalid address"),
     ('{"1": "192.0.2.1"}', '[{"local_id": "x", "device_ref": "2"}]', {}, "not in BACNET_DEVICES"),
     ('{"1": "192.0.2.1"}', '[{"local_id": "x"}]', {}, "not in BACNET_DEVICES"),

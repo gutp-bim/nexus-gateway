@@ -88,15 +88,18 @@ async def _run(cfg: Config) -> None:
         if managed:
             await managed.run(stop_event)
         else:
-            await connector.run(stop_event=stop_event)
+            async def stop_commands(grace: float) -> None:
+                await sub.unsubscribe()
+                await handler.stop(grace)
+
+            await connector.run(stop_event=stop_event, on_stop=stop_commands)
     finally:
         if health_server is not None:
             health_server.shutdown()
         try:
-            await sub.unsubscribe()
             if runtime_sub is not None:
+                await sub.unsubscribe()
                 await runtime_sub.unsubscribe()
-            await handler.drain()
         finally:
             await nc.drain()
 

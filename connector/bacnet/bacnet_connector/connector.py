@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 # that point; the outer guard must fire later or it would discard them.
 _CLIENT_DEADLINE_MARGIN = 1.0
 
+# Seconds for polls and writes in progress at shutdown. Docker kills a container 10 s
+# after asking it to stop, and the NATS connection still has to be drained.
+_STOP_GRACE = 5.0
+
 
 def describe_error(exc: BaseException) -> str:
     """Format an exception for a log line, naming its type.
@@ -114,8 +118,12 @@ class Connector:
         """Return whether the connector is reachable per the most recent poll cycle."""
         return self._healthy
 
-    async def run(self, *, stop_event: asyncio.Event | None = None) -> None:
+    async def run(self, *, stop_event: asyncio.Event | None = None,
+                  on_stop: Callable[[float], Awaitable[None]] | None = None) -> None:
         """Poll and subscribe to every Device until stop_event is set (or forever if None).
+
+        on_stop runs before the BACnet client is closed, so that writes in progress can
+        still complete; it gets the seconds it may take.
 
         Each Device has its own loop, so one that does not answer never delays the others.
         """
@@ -137,7 +145,10 @@ class Connector:
             else:
                 await stopped
             # Let polls in progress finish, but do not wait out a Device that is silent.
-            await asyncio.wait({loops}, timeout=self._cfg.read_timeout + _CLIENT_DEADLINE_MARGIN)
+            finishing = [asyncio.create_task(asyncio.wait({loops}, timeout=_STOP_GRACE))]
+            if on_stop is not None and stopped.done():
+                finishing.append(asyncio.create_task(on_stop(_STOP_GRACE)))
+            await asyncio.gather(*finishing)
             if loops.done():
                 loops.result()
         finally:
@@ -157,8 +168,7 @@ class Connector:
         # Skipped in poll-only mode: thousands of long-lived COV sessions can
         # overwhelm a device, so large deployments rely on periodic polling alone.
         if self._cfg.cov_enabled:
-            for pt in points:
-                self._cov_tasks.append(asyncio.create_task(self._subscribe_cov(pt), name=f"cov-{pt.local_id}"))
+            self._start_cov(points)
 
         # Periodic poll loop — keeps values fresh even when COV subscriptions lapse.
         # Uses stop.wait() with a timeout so shutdown is immediate.
@@ -177,6 +187,11 @@ class Connector:
         if not self._device_points:
             self._healthy = True
         await asyncio.gather(*(self._poll_device(device) for device in self._device_points))
+
+    def _start_cov(self, points: list[PointConfig]) -> None:
+        self._cov_tasks = [t for t in self._cov_tasks if not t.done()]
+        for pt in points:
+            self._cov_tasks.append(asyncio.create_task(self._subscribe_cov(pt), name=f"cov-{pt.local_id}"))
 
     async def _poll_device(self, device: int) -> None:
         """Poll all points of one Device and publish events.
@@ -226,6 +241,10 @@ class Connector:
         if self._reachable.get(device) != any_success:
             if any_success:
                 logger.info("bacnet: device %d is answering", device)
+                if self._cfg.cov_enabled and device in self._reachable:
+                    # Back after an outage, during which the client gives up on COV. This
+                    # does nothing for subscriptions that are still active.
+                    self._start_cov(self._device_points[device])
             else:
                 logger.warning("bacnet: device %d returned no values", device)
         self._reachable[device] = any_success
