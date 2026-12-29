@@ -386,9 +386,13 @@ bacnet:<provisioning-connector-id>.`)
 			slog.Error("provisioning file is not a regular file", "path", *provFile)
 			os.Exit(1)
 		}
-		fc := provisioning.NewFileClient(*provFile, *provConnID, cmap)
-		// A local file is the operator's to fix, so refuse to start on it (#209).
-		// Other read errors keep their existing handling in the sync loop.
+		return provisioning.NewFileClient(*provFile, *provConnID, cmap)
+	}
+	newPinnedFileClient := func() *provisioning.FileClient {
+		// As the only source, an ambiguous file is the operator's to fix, so refuse to
+		// start on it (#209). In fallback mode Building OS may still replace it. Other
+		// read errors keep their existing handling in the sync loop.
+		fc := newProvFileClient()
 		if result, err := fc.Fetch(ctx, ""); err == nil {
 			exitIfAmbiguous(*provFile, result.Entries)
 		}
@@ -401,7 +405,7 @@ bacnet:<provisioning-connector-id>.`)
 		case provisioningModeURL:
 			provClient = newProvHTTPClient()
 		case provisioningModeFile:
-			provClient = newProvFileClient()
+			provClient = newPinnedFileClient()
 		case provisioningModeFallback:
 			fb := provisioning.NewFallbackClient(newProvHTTPClient(), newProvFileClient())
 			fb.OnPromote(func(etag string) {
@@ -414,7 +418,7 @@ bacnet:<provisioning-connector-id>.`)
 			case *provURL != "":
 				provClient = newProvHTTPClient()
 			case *provFile != "":
-				provClient = newProvFileClient()
+				provClient = newPinnedFileClient()
 			}
 		}
 	}
@@ -781,7 +785,7 @@ func startDevSim(ctx context.Context, js jetstream.JetStream, reg *lifecycle.Reg
 // exitIfAmbiguous stops startup when a local point list maps one native address to
 // more than one point.
 func exitIfAmbiguous(path string, entries []pointlist.Entry) {
-	if _, ambiguous := pointlist.SplitAmbiguous(entries); ambiguous != nil {
+	if _, ambiguous := pointlist.SplitAmbiguous(entries, nil); ambiguous != nil {
 		slog.Error("point list file is ambiguous", "path", path, "err", ambiguous)
 		os.Exit(1)
 	}

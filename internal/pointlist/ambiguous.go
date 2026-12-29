@@ -36,10 +36,12 @@ func (e *AmbiguousError) Error() string {
 	return b.String()
 }
 
-// SplitAmbiguous returns the entries whose native address is unique, and an error
-// naming the rest, or nil when there are none. Release points are virtual, and an
+// SplitAmbiguous returns the usable entries, and an error naming the native addresses
+// that more than one point claims, or nil when there are none. A claimant that current
+// (optional) already resolves such an address to keeps it, so that a bad row does not
+// stop a working point; the other claimants are left out. Release points are virtual, and an
 // entry without a connector id or local_id never resolves, so neither can collide.
-func SplitAmbiguous(entries []Entry) ([]Entry, *AmbiguousError) {
+func SplitAmbiguous(entries []Entry, current Resolver) ([]Entry, *AmbiguousError) {
 	claims := make(map[string][]string, len(entries))
 	addressable := func(e Entry) bool { return e.ReleaseOf == "" && e.ConnectorID != "" && e.LocalID != "" }
 	claimed := func(ids []string, id string) bool {
@@ -73,6 +75,11 @@ func SplitAmbiguous(entries []Entry) ([]Entry, *AmbiguousError) {
 		if !addressable(e) || len(claims[k]) == 1 {
 			unique = append(unique, e)
 			continue
+		}
+		if current != nil {
+			if owner, ok := current.Resolve(e.ConnectorID, e.LocalID); ok && owner == e.PointID {
+				unique = append(unique, e)
+			}
 		}
 		if !reported[k] {
 			reported[k] = true

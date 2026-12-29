@@ -115,10 +115,11 @@ FEAT-060 to FEAT-062 are ordered because they share the BACnet client and its te
 
 - **D1 (FEAT-062): quality mapping.** Adopted: FAULT is `Bad`; OUT_OF_SERVICE is `Uncertain`, since
   the value may be a manual substitute; IN_ALARM and OVERRIDDEN stay `Good`.
-- **D2 (FEAT-066): reaction to a duplicate.** Adopted: refuse to start for a local file; for a live
-  sync, keep the previous list, log an error and expose a metric, so that one bad row in Building OS
-  does not stop a running gateway. With no previous list (first start), apply the new one without
-  the conflicting points.
+- **D2 (FEAT-066): reaction to a duplicate.** Adopted: refuse to start when a local file is the only
+  source. For a live sync, hold back only the conflict: the address keeps the point it had, the rest
+  of the list is applied, and a metric and an error report it, so that one bad row in Building OS
+  does not stop a running gateway. (First proposed as keeping the whole previous list; that blocked
+  unrelated updates and failed when there was no previous list.)
 - **D3 (Wave 3): timing.** Not needed while each simulator is a single Device. It is needed before
   the first real BACnet network (E2E-05 on #209).
 

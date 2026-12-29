@@ -332,74 +332,49 @@ func entry(local, point string) pointlist.Entry {
 	return pointlist.Entry{ConnectorID: "c1", Protocol: "sim", LocalID: local, PointID: point}
 }
 
-// An ambiguous live list is rejected whole and the running one kept, until the
-// source is corrected (#209).
-func TestLoop_AmbiguousListKeepsPrevious(t *testing.T) {
+// An ambiguous list costs only the points that newly conflict (#209): the address
+// keeps the point it had, and everything else is applied.
+func TestLoop_AmbiguousList(t *testing.T) {
 	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+	path := filepath.Join(t.TempDir(), "pl.json")
 	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1")})
 	resolver := pointlist.NewSynced(nil)
 	revalidate := make(chan struct{})
-	loop := pointsync.New(mock, resolver, pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
+	cfg := pointsync.Config{Interval: time.Hour, PersistPath: path}
+	loop := pointsync.New(mock, resolver, cfg).WithRevalidate(revalidate)
 	go loop.Run(t.Context())
 	<-loop.Ready()
 	applied := loop.AppliedRevision()
 
-	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3")})
+	bad := []pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3"), entry("l5", "p5"), entry("l5", "p6")}
+	check := func(r *pointlist.SyncedResolver) {
+		t.Helper()
+		pid, _ := r.Resolve("c1", "l1")
+		assert.Equal(t, "p1", pid, "a working point keeps its address")
+		_, ok := r.ResolveReverse("p2")
+		assert.False(t, ok, "the newcomer receives no commands")
+		_, ok = r.Resolve("c1", "l5")
+		assert.False(t, ok, "an address new in conflict resolves to neither")
+		pid, _ = r.Resolve("c1", "l3")
+		assert.Equal(t, "p3", pid, "the rest of the list is applied")
+	}
+	mock.SetEntries(bad)
 	revalidate <- struct{}{}
-	require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == 1 }, 2*time.Second, time.Millisecond)
-	pid, _ := resolver.Resolve("c1", "l1")
-	assert.Equal(t, "p1", pid)
-	_, ok := resolver.Resolve("c1", "l3")
-	assert.False(t, ok, "nothing of a rejected list is applied")
-	assert.Equal(t, applied, loop.AppliedRevision(), "Building OS must not see the rejected list as applied")
+	require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == 2 }, 2*time.Second, time.Millisecond)
+	check(resolver)
+	assert.Equal(t, applied, loop.AppliedRevision(), "Building OS must not see the list as applied")
 
-	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l2", "p2"), entry("l3", "p3")})
-	revalidate <- struct{}{}
-	require.Eventually(t, func() bool { _, ok := resolver.Resolve("c1", "l3"); return ok }, 2*time.Second, time.Millisecond)
-	assert.Zero(t, metrics.PointListAmbiguous())
-	assert.Equal(t, mock.CurrentETag(), loop.AppliedRevision())
-}
-
-// With no previous list, only the conflicting points are left out.
-func TestLoop_AmbiguousFirstListDropsOnlyConflicts(t *testing.T) {
-	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
-	path := filepath.Join(t.TempDir(), "pl.json")
-	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3")})
-	resolver := pointlist.NewSynced(nil)
-	revalidate := make(chan struct{})
-	loop := pointsync.New(mock, resolver, pointsync.Config{Interval: time.Hour, PersistPath: path}).WithRevalidate(revalidate)
-	go loop.Run(t.Context())
-	<-loop.Ready()
-
-	_, ok := resolver.Resolve("c1", "l1")
-	assert.False(t, ok, "an ambiguous address must not resolve to either point")
-	_, ok = resolver.ResolveReverse("p2")
-	assert.False(t, ok, "nor receive commands")
-	pid, _ := resolver.Resolve("c1", "l3")
-	assert.Equal(t, "p3", pid)
-	assert.Empty(t, loop.AppliedRevision())
+	// A restart neither forgets the owner nor loses the usable points.
 	restarted := pointlist.NewSynced(nil)
-	require.NoError(t, restarted.Load(path))
-	assert.Len(t, restarted.Snapshot(), 1, "a restart during an outage still has the usable points")
+	syncOnce(t, pointsync.New(provisioning.NewMock(bad), restarted, cfg))
+	check(restarted)
 
-	// Until a clean list has been applied, unrelated corrections keep arriving.
-	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3"), entry("l4", "p4")})
+	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l2", "p2")})
 	revalidate <- struct{}{}
-	require.Eventually(t, func() bool { _, ok := resolver.Resolve("c1", "l4"); return ok }, 2*time.Second, time.Millisecond)
-	assert.EqualValues(t, 1, metrics.PointListAmbiguous())
-}
-
-// Reverting a rejected diff yields a 304, which must clear the alert too.
-func TestLoop_UnchangedClearsAmbiguousGauge(t *testing.T) {
-	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
-	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1")})
-	revalidate := make(chan struct{})
-	loop := pointsync.New(mock, pointlist.NewSynced(nil), pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
-	go loop.Run(t.Context())
-	<-loop.Ready()
-	metrics.SetPointListAmbiguous(1)
-	revalidate <- struct{}{}
-	require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == 0 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return loop.AppliedRevision() == mock.CurrentETag() }, 2*time.Second, time.Millisecond)
+	assert.Zero(t, metrics.PointListAmbiguous())
+	pid, _ := resolver.Resolve("c1", "l2")
+	assert.Equal(t, "p2", pid)
 }
 
 // A snapshot persisted by an older version may already hold a conflict.
@@ -431,9 +406,10 @@ func TestLoop_DiffMovesExistingPoints(t *testing.T) {
 		changed   []pointlist.Entry
 		wantL1    string
 		ambiguous int64
+		points    int
 	}{
-		"onto an occupied address": {[]pointlist.Entry{entry("l1", "p2")}, "p1", 1},
-		"swap":                     {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1")}, "p2", 0},
+		"onto an occupied address": {[]pointlist.Entry{entry("l1", "p2")}, "p1", 1, 1},
+		"swap":                     {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1")}, "p2", 0, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &twoStageMock{initialEntries: []pointlist.Entry{entry("l1", "p1"), entry("l2", "p2")}, initialETag: "v1",
@@ -447,7 +423,7 @@ func TestLoop_DiffMovesExistingPoints(t *testing.T) {
 			revalidate <- struct{}{}
 			require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == tc.ambiguous }, 2*time.Second, time.Millisecond)
 			require.Eventually(t, func() bool { pid, _ := resolver.Resolve("c1", "l1"); return pid == tc.wantL1 }, 2*time.Second, time.Millisecond)
-			assert.Len(t, resolver.Snapshot(), 2)
+			assert.Len(t, resolver.Snapshot(), tc.points)
 		})
 	}
 }

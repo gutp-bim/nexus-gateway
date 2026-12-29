@@ -74,7 +74,7 @@ func (l *Loop) Run(ctx context.Context) {
 			slog.Warn("pointsync: load persisted snapshot failed", "err", err)
 		}
 		// A snapshot written before ambiguous lists were rejected may hold one.
-		if unique, ambiguous := pointlist.SplitAmbiguous(l.resolver.Snapshot()); ambiguous != nil {
+		if unique, ambiguous := pointlist.SplitAmbiguous(l.resolver.Snapshot(), nil); ambiguous != nil {
 			slog.Error("pointsync: persisted point list is ambiguous; dropping the conflicting points", "err", ambiguous)
 			l.resolver.Update(unique)
 		}
@@ -108,7 +108,6 @@ func (l *Loop) Run(ctx context.Context) {
 type syncState struct {
 	etag    string
 	entries []pointlist.Entry // cached full list for diff application
-	clean   bool              // an unambiguous list has been applied since startup
 }
 
 func (l *Loop) sync(ctx context.Context, s *syncState) {
@@ -120,9 +119,7 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		return
 	}
 	if result == nil {
-		// 304: the applied list is current, also after a rejected change was reverted.
-		metrics.SetPointListAmbiguous(0)
-		return
+		return // 304 — unchanged
 	}
 
 	entries := result.Entries
@@ -130,39 +127,25 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		entries = applyDiff(s.entries, result)
 	}
 
-	unique, ambiguous := pointlist.SplitAmbiguous(entries)
+	unique, ambiguous := pointlist.SplitAmbiguous(entries, l.resolver)
+	l.resolver.Update(unique)
+	l.persist()
 	if ambiguous != nil {
 		metrics.SetPointListAmbiguous(len(ambiguous.Addresses))
-		// The applied revision does not advance, so every poll fetches and reports the
-		// list again until its source is corrected. After a full list, ask for a full
-		// one again: a fallback client may have switched source, and then s.etag
-		// belongs to the previous one.
-		if result.Full {
-			s.etag = ""
-		}
-		if s.clean {
-			slog.Error("pointsync: point list rejected, keeping the previous one", "etag", result.ETag, "err", ambiguous)
-			return
-		}
-		// With nothing to keep, one bad row must not cost every other point.
-		slog.Error("pointsync: point list is ambiguous; applying it without the conflicting points",
+		slog.Error("pointsync: point list is ambiguous; applied it without the conflicting points",
 			"etag", result.ETag, "count", len(unique), "err", ambiguous)
-		l.resolver.Update(unique)
-		l.persist()
+		// Not reported as applied. s.entries is no valid base for a diff either, so ask
+		// for a full list, and report again, on every poll until the source is corrected.
+		s.etag = ""
 		return
 	}
 	metrics.SetPointListAmbiguous(0)
-
-	s.clean = true
 	s.entries = entries
-	l.resolver.Update(s.entries)
 	s.etag = result.ETag
 	l.mu.Lock()
 	l.appliedETag = result.ETag
 	l.mu.Unlock()
 	slog.Info("pointsync: point list updated", "etag", result.ETag, "count", len(s.entries))
-
-	l.persist()
 }
 
 func (l *Loop) persist() {
