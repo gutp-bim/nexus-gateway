@@ -10,7 +10,7 @@ import time
 from typing import Callable, Awaitable
 
 from bacpypes3.app import Application, DeviceObject, NetworkPortObject
-from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
+from bacpypes3.apdu import AbortPDU, AbortReason, ErrorPDU, ErrorRejectAbortNack
 from bacpypes3.basetypes import ErrorCode, ErrorType, PropertyIdentifier, StatusFlags
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import BitString, ObjectIdentifier, Null, Real
@@ -21,6 +21,7 @@ from bacnet_connector.event import STATUS_UNAVAILABLE
 logger = logging.getLogger(__name__)
 
 _STATUS_FLAGS = str(PropertyIdentifier("statusFlags"))
+_NO_FLAGS = ErrorType(errorClass="property", errorCode="unknownProperty")
 # Aborts bacpypes3 raises locally when the device never replied.
 _NO_ANSWER = (AbortReason.tsmTimeout, AbortReason.serverTimeout, AbortReason.noResponse)
 # Seconds a request form is avoided after a device failed it, so that one transient
@@ -154,14 +155,14 @@ class Bacpypes3Client(BACnetClient):
                 (obj_id, [prop_id, "statusFlags"] if prop_id == "presentValue" else [prop_id])
                 for obj_id, prop_id in requests
             ], deadline)
-            self._form_works("combined", address, flagged)
+            self._backoffs.pop(("combined", address, tuple(flagged)), None)
             return values
-        except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
+        except (Exception, ErrorRejectAbortNack) as exc:  # bacpypes3 may also fail to decode flags
             unanswered = _unanswered(exc)
             # A device may drop an oversized response silently. That costs this cycle's
             # values, so the form is retried ever more rarely; a refusal costs nothing
             # and concerns only this chunk.
-            self._back_off("combined", address, None if unanswered else flagged, _BACKOFF_LONGEST)
+            self._back_off("combined", address, None if unanswered else flagged, _BACKOFF, _BACKOFF_LONGEST)
             logger.warning(
                 "bacnet: %s did not answer values and status-flags in one request (%s) — reading them "
                 "separately for now; a lower BACNET_RPM_CHUNK_SIZE may avoid this", address, describe_error(exc),
@@ -183,34 +184,36 @@ class Bacpypes3Client(BACnetClient):
         time_left = deadline - asyncio.get_running_loop().time()
         try:
             values.update(await self._read(address, [(obj_id, ["statusFlags"]) for obj_id in flagged], deadline))
-        except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
+            self._backoffs.pop(("status", address, None), None)
+        except (Exception, ErrorRejectAbortNack) as exc:
+            if isinstance(exc, ErrorPDU) and exc.reason == ErrorCode.unknownProperty:
+                # A request-level error means every part failed: none of them has flags.
+                values.update({(str(ObjectIdentifier(obj_id)), _STATUS_FLAGS): _NO_FLAGS for obj_id in flagged})
+                return values
             logger.warning("bacnet: status-flags unavailable from %s (%s) — quality is Uncertain",
                            address, describe_error(exc))
             if not _unanswered(exc):
-                self._back_off("status", address, flagged)
+                self._back_off("status", address, flagged, _BACKOFF, _BACKOFF)
             elif time_left >= self._read_timeout / 2:
                 # Remembered for the device, or every chunk would wait for a timeout.
                 # With less time than that, the slow values read is to blame instead.
-                self._back_off("status", address, None)
+                # Short at first: one lost packet must not hide faults for long.
+                self._back_off("status", address, None, _BACKOFF / 10, _BACKOFF)
         return values
 
-    def _back_off(self, form: str, address: str, objects: list[str] | None, longest: float = _BACKOFF) -> None:
+    def _back_off(self, form: str, address: str, objects: list[str] | None, first: float, longest: float) -> None:
         """Avoid a request form for these objects, or for the whole address (None).
 
-        Doubles up to ``longest`` while the form keeps failing.
+        Lasts ``first`` seconds, doubling up to ``longest`` while the form keeps failing.
         """
         key = (form, address, tuple(objects) if objects is not None else None)
-        _, last = self._backoffs.get(key, (0.0, _BACKOFF / 2))
+        _, last = self._backoffs.get(key, (0.0, first / 2))
         delay = min(last * 2, longest)
         self._backoffs[key] = (time.monotonic() + delay, delay)
 
     def _backing_off(self, form: str, address: str, objects: list[str]) -> bool:
         now = time.monotonic()
         return any(now < self._backoffs.get((form, address, key), (0.0, 0.0))[0] for key in (None, tuple(objects)))
-
-    def _form_works(self, form: str, address: str, objects: list[str]) -> None:
-        for key in (None, tuple(objects)):
-            self._backoffs.pop((form, address, key), None)
 
     async def _read(
         self, address: str, specs: list[tuple[str, list[str]]], deadline: float,

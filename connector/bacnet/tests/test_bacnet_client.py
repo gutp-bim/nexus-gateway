@@ -251,16 +251,50 @@ async def test_refused_flags_in_one_chunk_do_not_affect_another():
     assert await client.read_property_multiple("127.0.0.1", 42, PV[1:]) == [("binaryInput,2", 0.0, "fault;out-of-service")]
 
 
-def test_backoff_doubles_to_its_limit_and_resets_on_success():
-    from bacnet_connector.bacnet_client import _BACKOFF, _BACKOFF_LONGEST
-    client = Bacpypes3Client(None)
+@pytest.mark.asyncio
+async def test_dropped_combined_read_is_retried_ever_more_rarely():
+    """Another chunk that fits must not reset the backoff the oversized one earned."""
+    class App(PropertyApp):
+        async def read_property_multiple(self, address, params):
+            if "binaryInput,2" in params and len(params[1]) > 1:
+                return _abort("noResponse")
+            return await super().read_property_multiple(address, params)
+
+    client = Bacpypes3Client(App(_objects()))
     delays = []
-    for _ in range(10):
-        client._back_off("combined", "a", None, _BACKOFF_LONGEST)
-        delays.append(client._backoffs[("combined", "a", None)][1])
-    assert delays[:3] == [_BACKOFF, _BACKOFF * 2, _BACKOFF * 4] and delays[-1] == _BACKOFF_LONGEST
-    client._form_works("combined", "a", ["x"])
-    assert not client._backing_off("combined", "a", ["x"])
+    for _ in range(3):
+        for chunk in (PV[:1], PV[1:]):
+            await client.read_property_multiple("127.0.0.1", 42, chunk)
+        _, delay = client._backoffs[("combined", "127.0.0.1", None)]
+        delays.append(delay)
+        client._backoffs[("combined", "127.0.0.1", None)] = (0.0, delay)  # expired
+    assert delays == [600, 1200, 2400]
+
+
+@pytest.mark.asyncio
+async def test_undecodable_flags_do_not_cost_the_chunk_its_values():
+    """bacpypes3 0.2.2 raises IndexError for a zero-length bit string."""
+    class App(PropertyApp):
+        async def read_property_multiple(self, address, params):
+            if "statusFlags" in params[1]:
+                raise IndexError("index out of range")
+            return await super().read_property_multiple(address, params)
+
+    rows = await Bacpypes3Client(App(_objects())).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [("analogInput,0", 21.5, "status-unavailable"), ("binaryInput,2", 0.0, "status-unavailable")]
+
+
+@pytest.mark.asyncio
+async def test_request_level_unknown_property_means_no_flags():
+    from bacpypes3.apdu import ErrorPDU
+    from bacpypes3.basetypes import ErrorCode
+
+    class UnknownProperty(ErrorPDU):
+        errorCode = ErrorCode("unknownProperty")
+
+    app = PropertyApp(_objects(), lambda props: UnknownProperty() if "statusFlags" in props else None)
+    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, None)]
 
 
 def test_status_text_reads_plain_bitstring_and_rejects_garbage():
