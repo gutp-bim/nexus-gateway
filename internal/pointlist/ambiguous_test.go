@@ -46,7 +46,6 @@ func TestSplitAmbiguous_KeepsTheCurrentOwner(t *testing.T) {
 	}
 	unique, ambiguous := pointlist.SplitAmbiguous([]pointlist.Entry{a1, a2}, owned("p1"))
 	require.NotNil(t, ambiguous)
-	a1.Contested = true
 	assert.Equal(t, []pointlist.Entry{a1}, unique)
 
 	unique, ambiguous = pointlist.SplitAmbiguous([]pointlist.Entry{a1, a2}, owned("p0"))
@@ -130,4 +129,9 @@ func TestSplitAmbiguous_LostDeviceKeepsWorkingPoints(t *testing.T) {
 	assert.Equal(t, "p1", pid)
 	_, ok := r.Resolve("b1", "analogValue,1", "ahu-01")
 	assert.False(t, ok)
+
+	// A duplicate on the same Device does not silence events that name none.
+	unique, _ = pointlist.SplitAmbiguous([]pointlist.Entry{bacnet("101", "p1"), bacnet("101", "p2")}, current[:1])
+	pid, _ = pointlist.NewFixture(unique).Resolve("b1", "analogValue,1", "ahu-01")
+	assert.Equal(t, "p1", pid)
 }

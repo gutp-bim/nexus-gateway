@@ -14,8 +14,8 @@ type Entry struct {
 	Writable      bool   `json:"writable,omitempty"`
 	DeviceRef     string `json:"device_ref,omitempty"`
 	ControlSchema string `json:"control_schema,omitempty"`
-	// Contested is set by SplitAmbiguous on a point it kept while others claimed the same
-	// local_id: only events that name its Device belong to it.
+	// Contested is set by SplitAmbiguous on a point it kept while a point on another
+	// Device was left out: an event that names no Device might belong to that one.
 	Contested bool `json:"contested,omitempty"`
 }
 
