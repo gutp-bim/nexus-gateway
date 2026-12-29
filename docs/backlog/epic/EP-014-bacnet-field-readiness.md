@@ -70,11 +70,11 @@ Sizes are relative (S / M / L).
 
 ### Wave 2: scale and guard rails (required before a real BACnet network)
 
-- [ ] **FEAT-064: `BACNET_POINTS_FILE`** (S, #245)
+- [x] **FEAT-064: `BACNET_POINTS_FILE`** (S, #245)
   - Same JSON schema as `BACNET_POINTS`. Setting both, or combining it with
     `BACNET_CLOCK_CONFIG_FILE`, is a `ConfigError`. Update `connector-spec.md` and the managed-clock
     environment check in `cmd/gateway/clock.go`.
-- [ ] **FEAT-065: Store-and-Forward sizing** (S, #246)
+- [x] **FEAT-065: Store-and-Forward sizing** (S, #246)
   - Both READMEs: `frames = points x (outage seconds / poll interval seconds)`, with an example.
   - Optional startup log of the estimate. The gateway does not know each connector's poll interval,
     so state the assumed interval in the log line.

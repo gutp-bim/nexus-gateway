@@ -58,7 +58,7 @@ func TestClockSpecRequiresPinnedImageAndNoIndependentPoints(t *testing.T) {
 	spec, err := loadClockSpec(path)
 	require.NoError(t, err)
 	require.Equal(t, "bacnet-boptest", spec.ID)
-	for _, bad := range []string{strings.Replace(body, "@sha256:"+strings.Repeat("a", 64), ":latest", 1), strings.Replace(body, "BACNET_ADDRESS=192.0.2.1", "BACNET_POINTS=[]", 1), body + "{}"} {
+	for _, bad := range []string{strings.Replace(body, "@sha256:"+strings.Repeat("a", 64), ":latest", 1), strings.Replace(body, "BACNET_ADDRESS=192.0.2.1", "BACNET_POINTS=[]", 1), strings.Replace(body, `"NATS_URL=`, `"BACNET_POINTS_FILE=/points.json","NATS_URL=`, 1), body + "{}"} {
 		require.NoError(t, os.WriteFile(path, []byte(bad), 0600))
 		_, err = loadClockSpec(path)
 		require.Error(t, err)

@@ -43,7 +43,7 @@ go run ./cmd/clock-config \
 The connector's new `BACNET_CLOCK_CONFIG_FILE` accepts the native output only,
 with matching `CONNECTOR_ID` and `BACNET_DEVICE_ID`. It includes both native
 equipment points and clock references from the same revision. Set
-`BACNET_COV_ENABLED=false` and omit `BACNET_POINTS`; combining separate point
+`BACNET_COV_ENABLED=false` and omit `BACNET_POINTS` and `BACNET_POINTS_FILE`; combining separate point
 configuration with the bundle is rejected. Apply is startup/restart only.
 Canonical point IDs and equipment membership stay outside the connector.
 The bundle is a local staging artifact, not an authenticated distribution format;

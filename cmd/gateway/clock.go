@@ -43,7 +43,7 @@ func loadClockSpec(path string) (lifecycle.ConnectorSpec, error) {
 		if key == "BACNET_ADDRESS" && value != "" {
 			address = true
 		}
-		if key == "BACNET_POINTS" || key == "BACNET_CLOCK_CONFIG_FILE" || key == "BACNET_MANAGED_SESSION" {
+		if key == "BACNET_POINTS" || key == "BACNET_POINTS_FILE" || key == "BACNET_CLOCK_CONFIG_FILE" || key == "BACNET_MANAGED_SESSION" {
 			return spec, fmt.Errorf("static point/session configuration cannot be combined with clock provisioning")
 		}
 	}

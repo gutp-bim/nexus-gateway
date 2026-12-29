@@ -4,6 +4,9 @@
 """Fail-fast configuration validation matrix (#31)."""
 from __future__ import annotations
 
+import json
+import re
+
 import pytest
 
 from bacnet_connector.config import Config, ConfigError
@@ -26,7 +29,7 @@ def _apply(monkeypatch: pytest.MonkeyPatch, overrides: dict[str, str | None]) ->
             monkeypatch.setenv(key, value)
     # Ensure optional vars from a polluted ambient environment don't leak in.
     for key in (
-        "BACNET_POINTS", "BACNET_POLL_INTERVAL", "BACNET_RPM_CHUNK_SIZE",
+        "BACNET_POINTS", "BACNET_POINTS_FILE", "BACNET_POLL_INTERVAL", "BACNET_RPM_CHUNK_SIZE",
         "BACNET_READ_TIMEOUT", "BACNET_DEFAULT_WRITE_PRIORITY", "BACNET_WRITE_TIMEOUT",
         "HEALTH_PORT",
     ):
@@ -94,3 +97,28 @@ def test_index_named_for_second_point(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ConfigError) as exc_info:
         Config.from_env()
     assert "BACNET_POINTS[1]" in str(exc_info.value)
+
+
+def test_points_file_holds_more_than_one_environment_variable_can(monkeypatch, tmp_path):
+    points = [{"local_id": f"analogInput,{i}", "device_ref": "device-001", "unit": "degC"} for i in range(5000)]
+    path = tmp_path / "points.json"
+    path.write_text(json.dumps(points))
+    assert path.stat().st_size > 128 * 1024
+    _apply(monkeypatch, {"BACNET_POINTS_FILE": str(path)})
+    assert len(Config.from_env().points) == 5000
+
+
+@pytest.mark.parametrize("content,overrides,expected", [
+    (None, {}, "BACNET_POINTS_FILE: "),                                    # unreadable
+    ("{not json", {}, "BACNET_POINTS_FILE: invalid JSON"),
+    ('[{"unit": "degC"}]', {}, "BACNET_POINTS_FILE[0]: missing"),
+    ("[]", {"BACNET_POINTS": "[]"}, "cannot be combined"),
+    ("[]", {"BACNET_CLOCK_CONFIG_FILE": "/clock.json"}, "cannot be combined"),
+])
+def test_invalid_points_file_names_the_source(monkeypatch, tmp_path, content, overrides, expected):
+    path = tmp_path / "points.json"
+    if content is not None:
+        path.write_text(content)
+    _apply(monkeypatch, {"BACNET_POINTS_FILE": str(path), **overrides})
+    with pytest.raises(ConfigError, match=re.escape(expected)):
+        Config.from_env()

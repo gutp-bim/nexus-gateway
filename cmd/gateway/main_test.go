@@ -18,6 +18,7 @@ import (
 
 	"nexus-gateway/internal/catalog"
 	"nexus-gateway/internal/lifecycle"
+	"nexus-gateway/internal/pointlist"
 	"nexus-gateway/internal/version"
 )
 
@@ -338,4 +339,18 @@ func TestEnvOrDefaultInt64(t *testing.T) {
 	assert.Equal(t, int64(2<<30), envOrDefaultInt64("TEST_EVENTS_MAX_BYTES", 2<<30))
 	t.Setenv("TEST_EVENTS_MAX_BYTES", "1073741824")
 	assert.Equal(t, int64(1<<30), envOrDefaultInt64("TEST_EVENTS_MAX_BYTES", 2<<30))
+}
+
+func TestBufferCoverage(t *testing.T) {
+	entries := make([]pointlist.Entry, 1000)
+	entries = append(entries, pointlist.Entry{PointID: "release", ReleaseOf: "p"}) // produces no telemetry
+	n, covers := bufferCoverage(100_000, entries)
+	assert.Equal(t, 1000, n)
+	assert.Equal(t, 100*time.Minute, covers)
+
+	_, covers = bufferCoverage(1_000_000_000, entries)
+	assert.Equal(t, 1_000_000*time.Minute, covers, "a large capacity must not overflow")
+
+	n, _ = bufferCoverage(100_000, nil)
+	assert.Zero(t, n, "no points, no estimate")
 }
