@@ -20,6 +20,11 @@ from bacnet_connector.event import make_event, bacnet_quality, utc_now_rfc3339
 logger = logging.getLogger(__name__)
 
 
+# The client bounds each call to read_timeout itself and may return partial results at
+# that point; the outer guard must fire later or it would discard them.
+_CLIENT_DEADLINE_MARGIN = 1.0
+
+
 def describe_error(exc: BaseException) -> str:
     """Format an exception for a log line, naming its type.
 
@@ -218,8 +223,10 @@ class Connector:
                 rows = await asyncio.wait_for(self._bacnet.read_property_multiple(
                     self._cfg.bacnet_address, self._cfg.bacnet_device_id,
                     [(clock.local_id, prop)],
-                ), timeout=self._cfg.read_timeout)
-                if len(rows) != 1 or rows[0][0] != clock.local_id or bacnet_quality(rows[0][2]) != "Good":
+                ), timeout=self._cfg.read_timeout + _CLIENT_DEADLINE_MARGIN)
+                # Only a fault disqualifies a clock: simulators commonly drive theirs
+                # through an out-of-service object, and its value is still the clock.
+                if len(rows) != 1 or rows[0][0] != clock.local_id or bacnet_quality(rows[0][2]) == "Bad":
                     return None
                 values.append(rows[0][1])
             value, unit = values
@@ -265,7 +272,7 @@ class Connector:
                 rows = await asyncio.wait_for(self._bacnet.read_property_multiple(
                     self._cfg.bacnet_address, self._cfg.bacnet_device_id,
                     [(p.local_id, "presentValue") for p in points],
-                ), timeout=self._cfg.read_timeout)
+                ), timeout=self._cfg.read_timeout + _CLIENT_DEADLINE_MARGIN)
                 # Preserve the acquisition instant: rounding down to seconds can
                 # put this timestamp before the start of a fractional-second poll.
                 observed_at = utc_now_rfc3339()

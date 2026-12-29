@@ -178,57 +178,132 @@ async def test_combined_read_refused_falls_back_to_separate_reads():
 
 
 @pytest.mark.asyncio
-async def test_status_read_failure_keeps_values():
+async def test_combined_form_is_retried_after_the_backoff():
+    app = PropertyApp(_objects(), lambda props: _abort("outOfResources") if len(props) > 1 else None)
+    client = Bacpypes3Client(app)
+    await client.read_property_multiple("127.0.0.1", 42, PV)
+    app.refuse, app.calls = (lambda props: None), []
+    client._backoff_until.clear()  # expired
+    await client.read_property_multiple("127.0.0.1", 42, PV)
+    assert len(app.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_unavailable_status_keeps_values_but_not_as_good():
+    from bacnet_connector.event import bacnet_quality
     app = PropertyApp(_objects(), lambda props: _abort("other") if "statusFlags" in props else None)
-    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, PV)
-    assert rows == [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, None)]
+    client = Bacpypes3Client(app)
+    want = [("analogInput,0", 21.5, "status-unavailable"), ("binaryInput,2", 0.0, "status-unavailable")]
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == want
+    assert bacnet_quality(want[0][2]) == "Uncertain"
+    app.calls = []
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == want
+    assert app.calls == [[["presentValue"], ["presentValue"]]], "the failed flags read is not repeated"
+
+
+@pytest.mark.asyncio
+async def test_hanging_status_read_returns_values_within_one_timeout():
+    class App(PropertyApp):
+        async def read_property_multiple(self, address, params):
+            if params[1] == ["statusFlags"]:
+                await asyncio.sleep(60)
+            return await super().read_property_multiple(address, params)
+
+    app = App(_objects(), lambda props: _abort("segmentationNotSupported") if len(props) > 1 else None)
+    rows = await asyncio.wait_for(
+        Bacpypes3Client(app, read_timeout=0.2).read_property_multiple("127.0.0.1", 42, PV), 1.0)
+    assert [value for _, value, _ in rows] == [21.5, 0.0]
+
+
+@pytest.mark.asyncio
+async def test_dropped_combined_read_recovers_on_the_next_cycle():
+    """A device may drop an oversized response without any reply."""
+    class App(PropertyApp):
+        async def read_property_multiple(self, address, params):
+            if len(params[1]) > 1:
+                await asyncio.sleep(60)
+            return await super().read_property_multiple(address, params)
+
+    client = Bacpypes3Client(App(_objects()), read_timeout=0.2)
+    assert await client.read_property_multiple("127.0.0.1", 42, PV) == [(o, None, None) for o, _ in PV]
+    rows = await client.read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [("analogInput,0", 21.5, None), ("binaryInput,2", 0.0, "fault;out-of-service")]
 
 
 @pytest.mark.asyncio
 async def test_unanswered_read_is_not_retried():
     app = PropertyApp(_objects(), lambda props: _abort("noResponse"))
-    client = Bacpypes3Client(app)
-    assert await client.read_property_multiple("127.0.0.1", 42, PV) == [(o, None, None) for o, _ in PV]
+    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, PV)
+    assert rows == [(o, None, None) for o, _ in PV]
     assert len(app.calls) == 1
-    assert not client._split_status
 
 
-@pytest.mark.asyncio
-async def test_cov_applies_flags_from_the_same_notification():
-    """present-value is queued before status-flags; the value must wait for them."""
+def test_status_text_reads_plain_bitstring_and_rejects_garbage():
+    """bacpypes3 returns a plain BitString for object types it does not know."""
+    from bacpypes3.primitivedata import BitString
+    from bacnet_connector.bacnet_client import _status_text
+    assert _status_text(BitString([0, 1, 0, 0])) == "fault"
+    assert _status_text(BitString([0, 0, 0, 0])) is None
+    assert _status_text(ValueError("bad tag")) == "status-unavailable"
+
+
+async def _run_cov(items, expected):
+    """Feed COV queue items (an exception is raised by get_value); return the callbacks."""
     from contextlib import asynccontextmanager
-    from bacpypes3.basetypes import StatusFlags
-    queue = asyncio.Queue()
+    queue, seen = asyncio.Queue(), asyncio.Queue()
+    for item in items:
+        queue.put_nowait(item)
 
     class Cov:
         def __init__(self):
             self.queue = queue
 
         async def get_value(self):
-            return await queue.get()
+            item = await queue.get()
+            if isinstance(item, Exception):
+                raise item
+            return item
 
     class App:
         @asynccontextmanager
         async def change_of_value(self, *a, **kw):
             yield Cov()
 
-    seen = asyncio.Queue()
-
     async def on_cov(obj_id, value, status):
         await seen.put((value, status))
 
     task = asyncio.create_task(Bacpypes3Client(App())._cov_loop("127.0.0.1", "analogInput,0", on_cov, 300))
     try:
-        for value, flags in ((1.0, [0, 1, 0, 0]), (2.0, [0, 0, 0, 0])):
-            queue.put_nowait(("present-value", value))
-            queue.put_nowait(("status-flags", StatusFlags(flags)))
-        assert await asyncio.wait_for(seen.get(), 2) == (1.0, "fault")
-        assert await asyncio.wait_for(seen.get(), 2) == (2.0, "")
-        queue.put_nowait(("present-value", 3.0))  # a device that sends no flags
-        assert await asyncio.wait_for(seen.get(), 2) == (3.0, "")
+        got = [await asyncio.wait_for(seen.get(), 2) for _ in expected]
+        await asyncio.sleep(0.01)
         assert seen.empty()
+        return got
     finally:
         task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_cov_applies_flags_from_the_same_notification():
+    from bacpypes3.basetypes import StatusFlags
+    items = [("present-value", 1.0), ("status-flags", StatusFlags([0, 1, 0, 0])),
+             ("present-value", 2.0), ("status-flags", StatusFlags([0, 0, 0, 0]))]
+    want = [(1.0, "fault"), (2.0, "")]
+    assert await _run_cov(items, want) == want
+
+
+@pytest.mark.asyncio
+async def test_cov_without_flags_keeps_every_value_and_no_stale_flags():
+    from bacpypes3.basetypes import StatusFlags
+    items = [("present-value", 1.0), ("status-flags", StatusFlags([0, 1, 0, 0])),
+             ("present-value", 2.0), ("present-value", 3.0)]
+    want = [(1.0, "fault"), (2.0, ""), (3.0, "")]
+    assert await _run_cov(items, want) == want
+
+
+@pytest.mark.asyncio
+async def test_cov_undecodable_flags_still_deliver_the_value():
+    want = [(1.0, "status-unavailable")]
+    assert await _run_cov([("present-value", 1.0), ValueError("invalid tag")], want) == want
 
 
 @pytest.mark.asyncio
