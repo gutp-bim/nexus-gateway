@@ -217,7 +217,7 @@ bacnet:<provisioning-connector-id>.`)
 	// signature verification is active when it is inert.
 	cosignMode := "n/a"
 	if catalogConfigured {
-		cosignMode = describeSource(*cosignKey != "", "keyed", *cosignIdentity != "", "keyless", "disabled")
+		cosignMode = describeSource(*cosignKey != "", "keyed", *cosignIdentity != "" || *cosignOIDCIssuer != "", "keyless", "disabled")
 	}
 	logLevel, logFormat := logging.Resolved()
 	slog.Info("resolved configuration",
@@ -610,7 +610,9 @@ bacnet:<provisioning-connector-id>.`)
 		if catalogClient != nil {
 			allowlist := splitComma(*catalogAllowlist)
 			var verifier catalog.Verifier
-			if *cosignKey != "" || *cosignIdentity != "" {
+			// An issuer alone is incomplete: cosign then refuses every image, which is
+			// safer than running without verification.
+			if *cosignKey != "" || *cosignIdentity != "" || *cosignOIDCIssuer != "" {
 				verifier = catalog.CosignVerifier{
 					KeyPath:    *cosignKey,
 					Identity:   *cosignIdentity,

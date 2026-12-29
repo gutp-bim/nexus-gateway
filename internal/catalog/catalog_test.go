@@ -75,6 +75,7 @@ func TestManifest_AllowlistMatchesWholeNames(t *testing.T) {
 		{"ghcr.io", "ghcr.io/org/img", true},
 		{"ghcr.io/", "ghcr.io/org/img", true},
 		{"ghcr.io/org", "ghcr.io/org/img", true},
+		{"ghcr.io/org/img", "ghcr.io/org/img", true},
 		{"ghcr.io", "ghcr.io.example.com/org/img", false},
 		{"ghcr.io/org", "ghcr.io/org-other/img", false},
 		{"", "ghcr.io/org/img", false},

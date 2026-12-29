@@ -611,11 +611,11 @@ To be installable via the gateway Admin API (`POST /connectors/{name}/install`),
 
 ### 7.2 Registry allowlist
 
-By default, only images from `ghcr.io` are allowed. The gateway operator sets `CATALOG_ALLOWLIST` (comma-separated) to expand the allowlist. An entry is a registry host, optionally with a path, and matches whole names: `ghcr.io/org` allows `ghcr.io/org/img`, not `ghcr.io/org-other/img`.
+By default, only images from `ghcr.io` are allowed. The gateway operator sets `CATALOG_ALLOWLIST` (comma-separated) to expand the allowlist. An entry is a registry host, optionally with a path or a full image name, and matches whole names: `ghcr.io/org` allows `ghcr.io/org/img`, not `ghcr.io/org-other/img`.
 
 ### 7.3 Keyless vs. keyed signature verification
 
-A gateway with cosign settings verifies every image. The settings are:
+A gateway with cosign settings verifies every image it installs or updates from the catalog, and never uses a locally built one. The dev-only ad-hoc upgrade (`--allow-adhoc-upgrade`) is not verified. The settings are:
 
 - **Keyed**: set `COSIGN_KEY_FILE` on the gateway. The image signature must match the public key.
 - **Keyless (Sigstore)**: set `COSIGN_IDENTITY` and `COSIGN_OIDC_ISSUER`. The certificate chain is verified against the Sigstore transparency log. For images published by this repository's workflow, the issuer is `https://token.actions.githubusercontent.com` and the identity is expected to be the reusable workflow, `https://github.com/gutp-bim/nexus-gateway/.github/workflows/connector-publish.yml@refs/heads/master`.
