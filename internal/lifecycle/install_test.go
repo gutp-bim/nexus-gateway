@@ -154,6 +154,7 @@ func TestInstall_UsesLocalImageWhenAvailable(t *testing.T) {
 
 	m := testManifest()
 	m.Digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000" // placeholder
+	m.SignatureRequired = false
 	err := mgr.Install(ctx, m, catalog.NoopVerifier{}, []string{testAllowedRegistry}, testGatewayVersion)
 	require.NoError(t, err)
 
@@ -163,6 +164,45 @@ func TestInstall_UsesLocalImageWhenAvailable(t *testing.T) {
 
 	// Container should use the tag-based ref (no digest suffix)
 	assert.Equal(t, m.Image, mock.lastCreateImage())
+}
+
+// TestInstall_SignedImageIgnoresLocalCopy verifies that an image that needs a
+// signature is pulled, verified and started by digest, even if an image with the
+// same name exists locally.
+func TestInstall_SignedImageIgnoresLocalCopy(t *testing.T) {
+	mock := newCapturingMockDocker("ctr-01")
+	mock.localImageAvailable = true
+	mgr := lifecycle.NewManager(mock, lifecycle.NewRegistry())
+
+	m := testManifest()
+	verifier := &recordingVerifier{}
+	err := mgr.Install(context.Background(), m, verifier, []string{testAllowedRegistry}, testGatewayVersion)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, mock.calls("pull"))
+	assert.Equal(t, []string{m.ImageRef()}, verifier.refs)
+	assert.Equal(t, m.ImageRef(), mock.lastCreateImage())
+}
+
+// TestSignatureRequired_RefusedWithoutVerifier verifies that neither Install nor
+// Update runs an image that needs a signature when cosign is not configured.
+func TestSignatureRequired_RefusedWithoutVerifier(t *testing.T) {
+	ctx := context.Background()
+	mock := newCapturingMockDocker("ctr-01")
+	reg := lifecycle.NewRegistry()
+	mgr := lifecycle.NewManager(mock, reg)
+
+	err := mgr.Install(ctx, testManifest(), catalog.UnconfiguredVerifier{}, []string{testAllowedRegistry}, testGatewayVersion)
+	require.ErrorIs(t, err, catalog.ErrNoVerifier)
+	assert.Empty(t, reg.List())
+
+	reg.Register(installedSpec(digestV1))
+	reg.SetRunning("opcua-connector", "ctr-v1", true)
+	err = mgr.Update(ctx, "opcua-connector", testManifest(), catalog.UnconfiguredVerifier{},
+		[]string{testAllowedRegistry}, testGatewayVersion, 0)
+	require.ErrorIs(t, err, catalog.ErrNoVerifier)
+	assert.Equal(t, 0, mock.calls("stop"), "the running version must be left alone")
+	assert.Equal(t, 0, mock.calls("create"))
 }
 
 // ── test helpers ─────────────────────────────────────────────────────────────
@@ -202,3 +242,11 @@ func (c *capturingMockDocker) lastHostConfig() *container.HostConfig {
 type errVerifier struct{ err error }
 
 func (v errVerifier) Verify(_ context.Context, _ string) error { return v.err }
+
+// recordingVerifier accepts every image and records its reference.
+type recordingVerifier struct{ refs []string }
+
+func (v *recordingVerifier) Verify(_ context.Context, ref string) error {
+	v.refs = append(v.refs, ref)
+	return nil
+}

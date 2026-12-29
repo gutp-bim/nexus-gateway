@@ -182,8 +182,9 @@ curl -s "http://localhost:18080/logs/<id>?tail=50" -H "Authorization: Bearer $TO
 ファイルベースのカタログ(`fixtures/catalog.json`)を使い、`GET /catalog` で一覧できます。
 
 > **Catalog からの Install はそのままでは動きません。** 同梱の `fixtures/catalog.json`
-> はプレースホルダの digest(`sha256:0000…0000`)しか持たず、実在し到達可能な OCI
-> レジストリに署名済みイメージを実際に公開しない限り Install は必ず失敗します。これは
+> は、`sim-connector` 以外はプレースホルダの digest(`sha256:0000…0000`)しか持たず、実在し到達可能な OCI
+> レジストリに署名済みイメージを実際に公開しない限り Install は必ず失敗します。`sim-connector` は
+> 署名必須のため、gateway に cosign の設定(connector-spec §7.3)がなければ拒否されます。これは
 > dev fixture としての既定挙動であり、ローカルで回避すべきバグではありません。レジストリ
 > 不要で動くコネクタが欲しい場合は、組み込みの `sim-01`(§2)か、MQTT で自分の
 > Device/Point を追加する方法(§7)を使ってください。

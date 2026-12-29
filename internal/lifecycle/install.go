@@ -44,10 +44,15 @@ func (m *Manager) Install(
 	// uses placeholder digests (sha256:000...000) that would always fail against
 	// the real registry.  If the image is already present locally (by its base
 	// tag, without the digest suffix), skip the pull and use the tag as the
-	// running image reference.  In production the image won't be local, so the
-	// pull path is taken as before.
+	// running image reference.  Never for an image that needs a signature: the
+	// local one could differ from the digest that is verified.
 	localRef := manifest.Image
-	if _, localErr := m.docker.ImageInspect(ctx, localRef); localErr == nil {
+	useLocal := false
+	if !manifest.SignatureRequired {
+		_, err := m.docker.ImageInspect(ctx, localRef)
+		useLocal = err == nil
+	}
+	if useLocal {
 		slog.Info("lifecycle: image available locally, skipping registry pull", "id", manifest.Name, "image", localRef)
 		imageRef = localRef
 	} else {

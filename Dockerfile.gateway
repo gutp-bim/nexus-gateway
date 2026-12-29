@@ -12,5 +12,8 @@ RUN CGO_ENABLED=0 go build \
     -o /gateway ./cmd/gateway
 
 FROM alpine:3.21
+# The gateway calls the cosign CLI to verify connector images (ADR-0006).
+COPY --from=ghcr.io/sigstore/cosign/cosign:v2.6.6@sha256:c0a27beac000421ab241a3e6e5a26e2abf4a1b33b984303f32712903a120b9d5 /ko-app/cosign /usr/local/bin/cosign
+RUN cosign version
 COPY --from=builder /gateway /gateway
 ENTRYPOINT ["/gateway"]
