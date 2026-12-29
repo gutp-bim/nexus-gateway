@@ -160,7 +160,7 @@ The core fields are required; `attributes` is optional. Published as UTF-8 JSON,
 | `protocol` | string | Protocol name. Must match the subject prefix (`evt.<protocol>.*`). |
 | `connector_id` | string | Value of `CONNECTOR_ID` env var. Must match the subject suffix. |
 | `local_id` | string | Native protocol address of the data point. **Never** a canonical `point_id`. |
-| `device_ref` | string | Opaque device identifier. Passed through to the gateway; used for reverse-lookup only. |
+| `device_ref` | string | Device identifier, opaque except for BACnet: there, a Device instance number tells apart Devices that reuse the same `local_id`, so the BACnet connector always sends the instance it read (ADR-0012). |
 | `value` | number | Numeric present-value. Non-numeric values are not supported in v1. |
 | `unit` | string | Engineering unit string (e.g. `"degC"`, `"Pa"`, `""`). May be empty. |
 | `quality` | string | One of `"Good"`, `"Bad"`, `"Uncertain"`. |
@@ -300,7 +300,7 @@ Sent by the gateway as the body of a NATS core `Request`. The connector receives
 |-------|------|-------------|
 | `control_id` | string | Globally unique command identifier. Used for idempotency (§8). |
 | `local_id` | string | Native address of the point to write. Matches a `local_id` in the point list. |
-| `device_ref` | string | Opaque device reference from the point list. |
+| `device_ref` | string | Device reference from the point list. For BACnet it is the Device instance; a command that names another Device than the connector serves is refused with `not_writable`. |
 | `value` | number | Value to write as present-value. May be omitted for `release: true`. |
 | `release` | boolean | Optional; defaults to false. BACnet only: write Null at the requested priority. Unsupported connectors return `bad_request`. |
 | `priority` | integer | Write priority. `0` means "use connector default". For BACnet: 1 (highest) – 16 (lowest). |
@@ -390,7 +390,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
-| `BACNET_DEVICE_ID` | — | BACnet device instance number. |
+| `BACNET_DEVICE_ID` | — | BACnet device instance number. Must match the Point List: it is published as `device_ref` in every event. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
 | `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
@@ -560,7 +560,7 @@ Point-List-synced subscriptions (§2.4) use this same shape, derived from the Bu
 
 - Only poll points whose `local_id` is in the point list.
 - Set `writable: false` points as read-only; reply `"not_writable"` to any write command for them.
-- Echo `device_ref` and `unit` unchanged in every Common Event.
+- Echo `device_ref` and `unit` unchanged in every Common Event (except BACnet, whose `device_ref` is the Device instance that was read).
 - **Do not** resolve `point_id` — that is the gateway's responsibility, not the connector's.
 
 ---

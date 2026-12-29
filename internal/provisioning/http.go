@@ -277,10 +277,6 @@ func (c *HTTPClient) mapDTO(dto gatewayPointDTOJSON) pointlist.Entry {
 		e.LocalID = dto.LocalID
 	}
 
-	if dto.Device != nil && e.DeviceRef == "" {
-		e.DeviceRef = dto.Device.ID
-	}
-
 	// Protocol resolution priority: explicit top-level field wins, else the legacy BACnet-only
 	// native block (older servers), else infer from the local_id's shape as a defensive fallback
 	// for a server that predates the protocol field entirely — reusing the same heuristic as
@@ -311,6 +307,11 @@ func (c *HTTPClient) mapDTO(dto gatewayPointDTOJSON) pointlist.Entry {
 		}
 		e.Protocol = protocol
 		e.ConnectorID = c.connectorFor(protocol, dto.PointID)
+	}
+
+	// For BACnet, device_ref is the Device instance; the twin's device id is not one (ADR-0012).
+	if dto.Device != nil && e.DeviceRef == "" && e.Protocol != "bacnet" {
+		e.DeviceRef = dto.Device.ID
 	}
 
 	if dto.ControlSchema != nil {

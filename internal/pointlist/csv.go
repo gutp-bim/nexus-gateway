@@ -189,6 +189,12 @@ func LoadCSV(r io.Reader, opts CSVOptions) ([]Entry, error) {
 		}
 		seen[pointID] = true
 
+		// For BACnet, device_ref is the Device instance, not the SBCO equipment name (ADR-0012).
+		deviceRef := get(row, "device_id")
+		if proto == protocolBACnet {
+			deviceRef = get(row, "device_id_bacnet")
+		}
+
 		entries = append(entries, Entry{
 			ConnectorID: cid,
 			Protocol:    proto,
@@ -197,7 +203,7 @@ func LoadCSV(r io.Reader, opts CSVOptions) ([]Entry, error) {
 			ReleaseOf:   releaseOf,
 			Unit:        get(row, "unit"),
 			Writable:    strings.EqualFold(get(row, "writable"), "true"),
-			DeviceRef:   get(row, "device_id"),
+			DeviceRef:   deviceRef,
 		})
 	}
 	return entries, nil

@@ -29,11 +29,11 @@ func TestSynced_BasicResolve(t *testing.T) {
 		{ConnectorID: "c1", Protocol: "sim", LocalID: "l1", PointID: "p1"},
 	})
 
-	pid, ok := r.Resolve("c1", "l1")
+	pid, ok := r.Resolve("c1", "l1", "")
 	assert.True(t, ok)
 	assert.Equal(t, "p1", pid)
 
-	_, ok = r.Resolve("c1", "unknown")
+	_, ok = r.Resolve("c1", "unknown", "")
 	assert.False(t, ok)
 }
 
@@ -42,14 +42,14 @@ func TestSynced_UpdateReplacesMapping(t *testing.T) {
 	r.Update([]pointlist.Entry{
 		{ConnectorID: "c1", Protocol: "sim", LocalID: "l1", PointID: "old-point"},
 	})
-	pid, _ := r.Resolve("c1", "l1")
+	pid, _ := r.Resolve("c1", "l1", "")
 	assert.Equal(t, "old-point", pid)
 
 	// Update with new mapping — must take effect immediately for concurrent readers
 	r.Update([]pointlist.Entry{
 		{ConnectorID: "c1", Protocol: "sim", LocalID: "l1", PointID: "new-point"},
 	})
-	pid, ok := r.Resolve("c1", "l1")
+	pid, ok := r.Resolve("c1", "l1", "")
 	assert.True(t, ok)
 	assert.Equal(t, "new-point", pid)
 }
@@ -59,12 +59,12 @@ func TestSynced_RemovalStopsNormalization(t *testing.T) {
 	r.Update([]pointlist.Entry{
 		{ConnectorID: "c1", Protocol: "sim", LocalID: "l1", PointID: "p1"},
 	})
-	_, ok := r.Resolve("c1", "l1")
+	_, ok := r.Resolve("c1", "l1", "")
 	require.True(t, ok)
 
 	// Remove the entry
 	r.Update([]pointlist.Entry{})
-	_, ok = r.Resolve("c1", "l1")
+	_, ok = r.Resolve("c1", "l1", "")
 	assert.False(t, ok, "removed entry must not resolve")
 }
 
@@ -100,7 +100,7 @@ func TestSynced_PersistAndReload(t *testing.T) {
 	r2 := pointlist.NewSynced(nil)
 	require.NoError(t, r2.Load(path))
 
-	pid, ok := r2.Resolve("c1", "l1")
+	pid, ok := r2.Resolve("c1", "l1", "")
 	require.True(t, ok)
 	assert.Equal(t, "p1", pid)
 
@@ -114,7 +114,7 @@ func TestSynced_LoadMissingFileIsNoop(t *testing.T) {
 	// non-existent file should not error — just leave resolver empty (fresh start)
 	err := r.Load("/tmp/does-not-exist-xyzzy.json")
 	assert.NoError(t, err)
-	_, ok := r.Resolve("c1", "l1")
+	_, ok := r.Resolve("c1", "l1", "")
 	assert.False(t, ok)
 }
 
@@ -152,7 +152,7 @@ func TestReleaseSnapshotPersistenceAndForwardExclusion(t *testing.T) {
 		{PointID: "release", ConnectorID: "b", LocalID: "analogOutput,37", ReleaseOf: "target", Writable: true},
 	}
 	r.Update(entries)
-	id, ok := r.Resolve("b", "analogOutput,37")
+	id, ok := r.Resolve("b", "analogOutput,37", "")
 	require.True(t, ok)
 	assert.Equal(t, "target", id)
 	path := t.TempDir() + "/points.json"
@@ -166,4 +166,25 @@ func TestReleaseSnapshotPersistenceAndForwardExclusion(t *testing.T) {
 	r.Update(entries[:1])
 	_, _, ok = r.ResolveControl("release")
 	assert.False(t, ok)
+}
+
+// Files written before ADR-0012 are a bare array whose BACnet device_ref may be an
+// equipment id that merely looks like a Device instance.
+func TestSynced_LoadsOldSnapshotWithoutTrustingDeviceRef(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pl.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[
+		{"connector_id":"b","protocol":"bacnet","local_id":"analogValue,1","point_id":"p1","device_ref":"7"},
+		{"connector_id":"m","protocol":"mqtt","local_id":"a/b","point_id":"p2","device_ref":"7"}]`), 0o600))
+	r := pointlist.NewSynced(nil)
+	require.NoError(t, r.Load(path))
+	pid, _ := r.Resolve("b", "analogValue,1", "1001")
+	assert.Equal(t, "p1", pid)
+	e, _ := r.ResolveReverse("p2")
+	assert.Equal(t, "7", e.DeviceRef)
+
+	r.Update([]pointlist.Entry{bacnet("101", "p1")})
+	require.NoError(t, r.Persist(path))
+	reloaded := pointlist.NewSynced(nil)
+	require.NoError(t, reloaded.Load(path))
+	assert.Equal(t, r.Snapshot(), reloaded.Snapshot())
 }

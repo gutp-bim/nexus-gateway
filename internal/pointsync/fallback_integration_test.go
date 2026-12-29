@@ -83,19 +83,19 @@ func TestFallbackClient_EndToEnd_FileBootstrapThenPromotesToBuildingOS(t *testin
 	go loop.Run(ctx)
 
 	require.Eventually(t, func() bool {
-		_, ok := resolver.Resolve("mqtt-01", "sensors/file")
+		_, ok := resolver.Resolve("mqtt-01", "sensors/file", "")
 		return ok
 	}, time.Second, 5*time.Millisecond, "must resolve from the local file while Building OS is unreachable")
 
 	bosUp.Store(true) // Building OS comes up.
 
 	require.Eventually(t, func() bool {
-		_, ok := resolver.Resolve("mqtt-01", "sensors/bos")
+		_, ok := resolver.Resolve("mqtt-01", "sensors/bos", "")
 		return ok
 	}, 2*time.Second, 10*time.Millisecond,
 		"must converge to Building OS's point list once reachable, without a gateway restart")
 
-	_, stillFromFile := resolver.Resolve("mqtt-01", "sensors/file")
+	_, stillFromFile := resolver.Resolve("mqtt-01", "sensors/file", "")
 	assert.False(t, stillFromFile,
 		"the file-sourced point must be replaced by Building OS's full resnapshot on promotion")
 }

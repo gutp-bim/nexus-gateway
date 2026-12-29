@@ -359,7 +359,9 @@ class Connector:
         data = make_event(
             connector_id=self._cfg.connector_id,
             local_id=pt.local_id,
-            device_ref=pt.device_ref,
+            # Always the Device that was read, whatever the configured reference says:
+            # the gateway tells Devices apart by it (ADR-0012).
+            device_ref=str(self._cfg.bacnet_device_id),
             value=value,
             unit=pt.unit,
             quality=quality,

@@ -127,7 +127,7 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		entries = applyDiff(s.entries, result)
 	}
 
-	unique, ambiguous := pointlist.SplitAmbiguous(entries, l.resolver)
+	unique, ambiguous := pointlist.SplitAmbiguous(entries, l.resolver.Snapshot())
 	l.resolver.Update(unique)
 	l.persist()
 	if ambiguous != nil {
@@ -159,17 +159,11 @@ func (l *Loop) persist() {
 
 // applyDiff merges added/removed/changed into the current entry slice.
 func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointlist.Entry {
-	// Index by pointID for O(1) lookup. Also build a secondary index by
-	// (connectorID, localID) so we can remove stale entries when a PointID is renamed.
 	byID := make(map[string]pointlist.Entry, len(current))
-	byLocal := make(map[string]string, len(current)) // connectorID+"\x00"+localID → pointID
 	known := make(map[string]bool, len(current))
 	for _, e := range current {
 		byID[e.PointID] = e
 		known[e.PointID] = true
-		if e.ReleaseOf == "" {
-			byLocal[e.ConnectorID+"\x00"+e.LocalID] = e.PointID
-		}
 	}
 	for _, pid := range r.Removed {
 		delete(byID, pid)
@@ -179,12 +173,19 @@ func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointli
 	}
 	for _, e := range r.Changed {
 		// If the PointID was renamed, delete the old entry so the list does not hold
-		// two entries for the same (connectorID, localID). A PointID that already
-		// existed is not a rename: it moved onto the address, and if the address is
-		// still taken that conflict must surface, not silently remove the other point.
-		if oldPID := byLocal[e.ConnectorID+"\x00"+e.LocalID]; e.ReleaseOf == "" && oldPID != "" && oldPID != e.PointID && !known[e.PointID] {
-			if old := byID[oldPID]; old.ConnectorID == e.ConnectorID && old.LocalID == e.LocalID {
-				delete(byID, oldPID)
+		// two entries for the same native address. A PointID that already existed is
+		// not a rename: it moved onto the address, and if the address is still taken
+		// that conflict must surface, not silently remove the other point.
+		if e.ReleaseOf == "" && e.LocalID != "" && !known[e.PointID] {
+			var renamed []string
+			for _, old := range current { // not byID, which already has this diff's moves
+				now, ok := byID[old.PointID]
+				if ok && old.ReleaseOf == "" && pointlist.SameAddress(old, e) && pointlist.SameAddress(now, e) {
+					renamed = append(renamed, old.PointID)
+				}
+			}
+			if len(renamed) == 1 { // several: the entry names no Device, so it is a conflict
+				delete(byID, renamed[0])
 			}
 		}
 		byID[e.PointID] = e

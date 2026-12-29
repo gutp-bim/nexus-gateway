@@ -16,10 +16,10 @@ import (
 )
 
 // A trimmed slice of the building-os-e2e-test mvp-pointlist.csv shape.
-const sampleCSV = `gateway_id,device_id,point_id,point_name,writable,unit,description,local_id,object_type_bacnet,instance_no_bacnet
-GW-SOS-001,SOS-DEV-001,SOS-PT-001,Entrance Temperature,false,C,temp,L-001,analogInput,1
-GW-SOS-001,SOS-DEV-001,SOS-PT-002,Entrance Humidity,false,%,humidity,L-002,analogInput,2
-GW-SOS-001,SOS-DEV-002,SOS-PT-010,Damper Command,true,,cmd,L-010,binaryOutput,2001
+const sampleCSV = `gateway_id,device_id,point_id,point_name,writable,unit,description,local_id,object_type_bacnet,instance_no_bacnet,device_id_bacnet
+GW-SOS-001,SOS-DEV-001,SOS-PT-001,Entrance Temperature,false,C,temp,L-001,analogInput,1,1001
+GW-SOS-001,SOS-DEV-001,SOS-PT-002,Entrance Humidity,false,%,humidity,L-002,analogInput,2,1001
+GW-SOS-001,SOS-DEV-002,SOS-PT-010,Damper Command,true,,cmd,L-010,binaryOutput,2001,1001
 `
 
 func TestLoadCSV_ProjectsBACnetNativeAddress(t *testing.T) {
@@ -35,7 +35,7 @@ func TestLoadCSV_ProjectsBACnetNativeAddress(t *testing.T) {
 	assert.Equal(t, "SOS-PT-001", e.PointID)
 	assert.Equal(t, "C", e.Unit)
 	assert.False(t, e.Writable)
-	assert.Equal(t, "SOS-DEV-001", e.DeviceRef)
+	assert.Equal(t, "1001", e.DeviceRef, "the Device instance, not the SBCO equipment name (ADR-0012)")
 }
 
 func TestLoadCSV_ParsesWritable(t *testing.T) {

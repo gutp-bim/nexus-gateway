@@ -4,17 +4,19 @@
 package pointlist
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync/atomic"
 	"unsafe"
 )
 
 // index is the immutable snapshot of the point list, swapped atomically on update.
 type index struct {
-	forward map[string]string // connectorID+"\x00"+localID → pointID
-	reverse map[string]Entry  // pointID → Entry
+	forward addressIndex
+	reverse map[string]Entry // pointID → Entry
 	entries []Entry
 }
 
@@ -31,17 +33,14 @@ type SyncedResolver struct {
 func NewSynced(notify chan struct{}) *SyncedResolver {
 	r := &SyncedResolver{notify: notify}
 	r.storeIndex(&index{
-		forward: make(map[string]string),
 		reverse: make(map[string]Entry),
 	})
 	return r
 }
 
-// Resolve implements the Resolver interface: local_id → point_id.
-func (r *SyncedResolver) Resolve(connectorID, localID string) (string, bool) {
-	idx := r.loadIndex()
-	v, ok := idx.forward[key(connectorID, localID)]
-	return v, ok
+// Resolve implements the Resolver interface: native address → point_id.
+func (r *SyncedResolver) Resolve(connectorID, localID, deviceRef string) (string, bool) {
+	return r.loadIndex().forward.resolve(connectorID, localID, deviceRef)
 }
 
 // ResolveReverse maps a canonical point_id back to its full Entry (for control dispatch).
@@ -55,15 +54,12 @@ func (r *SyncedResolver) ResolveReverse(pointID string) (Entry, bool) {
 // Safe to call concurrently with Resolve/ResolveReverse.
 func (r *SyncedResolver) Update(entries []Entry) {
 	newIdx := &index{
-		forward: make(map[string]string, len(entries)),
+		forward: indexAddresses(entries),
 		reverse: make(map[string]Entry, len(entries)),
 		entries: make([]Entry, len(entries)),
 	}
 	copy(newIdx.entries, entries)
 	for _, e := range entries {
-		if e.ReleaseOf == "" {
-			newIdx.forward[key(e.ConnectorID, e.LocalID)] = e.PointID
-		}
 		newIdx.reverse[e.PointID] = e
 	}
 	r.storeIndex(newIdx)
@@ -83,9 +79,15 @@ func (r *SyncedResolver) Snapshot() []Entry {
 	return out
 }
 
+// persisted is the snapshot file. Before ADR-0012 the file was the bare entry array.
+type persisted struct {
+	Version int     `json:"version"`
+	Entries []Entry `json:"entries"`
+}
+
 // Persist writes the current snapshot to path as JSON.
 func (r *SyncedResolver) Persist(path string) error {
-	data, err := json.MarshalIndent(r.Snapshot(), "", "  ")
+	data, err := json.MarshalIndent(persisted{Version: 2, Entries: r.Snapshot()}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -102,11 +104,22 @@ func (r *SyncedResolver) Load(path string) error {
 	if err != nil {
 		return err
 	}
-	var entries []Entry
-	if err := json.Unmarshal(data, &entries); err != nil {
+	var p persisted
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		if err := json.Unmarshal(data, &p.Entries); err != nil {
+			return err
+		}
+		// In the old format a BACnet device_ref could be an equipment id, which must
+		// not be read as a Device instance. Unknown is safe until the next sync.
+		for i := range p.Entries {
+			if strings.EqualFold(p.Entries[i].Protocol, protocolBACnet) {
+				p.Entries[i].DeviceRef = ""
+			}
+		}
+	} else if err := json.Unmarshal(data, &p); err != nil {
 		return err
 	}
-	r.Update(entries)
+	r.Update(p.Entries)
 	return nil
 }
 

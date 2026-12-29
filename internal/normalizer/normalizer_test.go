@@ -178,3 +178,23 @@ func publish(t *testing.T, ctx context.Context, js jetstream.JetStream, subject 
 	_, err = js.Publish(ctx, subject, data)
 	require.NoError(t, err)
 }
+
+// Two BACnet Devices reuse the same object identifier (#209, ADR-0012).
+func TestNormalize_TellsBACnetDevicesApart(t *testing.T) {
+	pl := pointlist.NewFixture([]pointlist.Entry{
+		{ConnectorID: "b", Protocol: "bacnet", LocalID: "analogValue,1", PointID: "p1", DeviceRef: "101"},
+		{ConnectorID: "b", Protocol: "bacnet", LocalID: "analogValue,1", PointID: "p2", DeviceRef: "102"},
+	})
+	for device, want := range map[string]string{"101": "p1", "102": "p2", "": ""} {
+		data, err := json.Marshal(common.Event{Protocol: "bacnet", ConnectorID: "b", LocalID: "analogValue,1",
+			DeviceRef: device, Value: common.NumberValue(1)})
+		require.NoError(t, err)
+		frame, outcome := normalizer.Normalize(data, pl, "gw")
+		if want == "" {
+			assert.Equal(t, normalizer.OutcomeMiss, outcome)
+			continue
+		}
+		require.NotNil(t, frame)
+		assert.Equal(t, want, frame.PointId)
+	}
+}
