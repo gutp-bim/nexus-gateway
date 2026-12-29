@@ -1,0 +1,7 @@
+# Built inside the image; a copy from the host would replace what `npm ci` installed.
+node_modules
+.next
+*.tsbuildinfo
+
+# Local settings and secrets. The container gets its settings at run time.
+.env*
