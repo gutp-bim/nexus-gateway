@@ -107,6 +107,7 @@ services:
       # Keyless cosign verification; without it, connectors with signature_required
       # cannot be installed (values: docs/connector-spec.md §7.3). With it, every image is
       # verified and locally built connector images are no longer used.
+      # For a key file instead, set COSIGN_KEY_FILE and mount the file in an override file.
       - COSIGN_IDENTITY=${COSIGN_IDENTITY:-}
       - COSIGN_OIDC_ISSUER=${COSIGN_OIDC_ISSUER:-}
       - COSIGN_GITHUB_REPOSITORY=${COSIGN_GITHUB_REPOSITORY:-}

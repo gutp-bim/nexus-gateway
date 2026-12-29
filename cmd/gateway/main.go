@@ -132,6 +132,10 @@ bacnet:<provisioning-connector-id>.`)
 	// will actually use: point-sync-interval is always used, but the dev-sim and
 	// catalog-poll intervals are inert unless their feature is enabled, so
 	// rejecting them then would regress previously-harmless input.
+	if *cosignKey != "" && *cosignGitHubRepo != "" {
+		slog.Error("--cosign-github-repository only works with keyless verification; it cannot be combined with --cosign-key")
+		os.Exit(1)
+	}
 	if *sfCap <= 0 {
 		slog.Error("invalid --sf-cap / SF_CAP: capacity must be positive (a non-positive ring buffer drops every frame)", "value", *sfCap)
 		os.Exit(1)
@@ -622,6 +626,9 @@ bacnet:<provisioning-connector-id>.`)
 					GitHubRepository: *cosignGitHubRepo,
 				}
 				slog.Info("catalog: cosign verification enabled", "key", *cosignKey, "identity", *cosignIdentity, "github_repository", *cosignGitHubRepo)
+				if *cosignKey == "" && *cosignGitHubRepo == "" && strings.HasPrefix(*cosignIdentity, "https://github.com/") {
+					slog.Warn("catalog: if --cosign-identity is a reusable workflow, any repository that can call it can sign accepted images; set --cosign-github-repository")
+				}
 			} else {
 				verifier = catalog.UnconfiguredVerifier{}
 				slog.Warn("catalog: cosign verification disabled — connectors with signature_required cannot be installed or updated; set --cosign-key or --cosign-identity before production use (ADR-0006)")

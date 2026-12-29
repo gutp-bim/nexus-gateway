@@ -206,7 +206,7 @@ NATS_URL=nats://localhost:14222 go run ./cmd/gateway --dev-sim
 | `--cosign-oidc-issuer` | `COSIGN_OIDC_ISSUER` | – | keyless cosign 検証で期待する OIDC issuer(ADR-0006) |
 | `--cosign-github-repository` | `COSIGN_GITHUB_REPOSITORY` | – | keyless 検証で期待する、イメージに署名したワークフローの実行元 GitHub リポジトリ(`owner/name`)。identity が再利用可能ワークフローの場合に設定する(ADR-0006) |
 
-> **本番(ADR-0006):** cosign フラグ(`--cosign-key`、または keyless の場合 `--cosign-identity` + `--cosign-oidc-issuer`)を設定し、すべてのコネクタイメージを install/update 前に署名検証する。未設定だと起動時に警告ログが出て、マニフェストが `signature_required: true` のコネクタは install/update を拒否する。それ以外は検証なしで動く(ローカル/dev のみ許容)。
+> **本番(ADR-0006):** cosign フラグ(`--cosign-key`、または keyless の場合 `--cosign-identity` + `--cosign-oidc-issuer`。このリポジトリのイメージのように identity が再利用可能ワークフローなら `--cosign-github-repository` も)を設定し、すべてのコネクタイメージを install/update 前に署名検証する。未設定だと起動時に警告ログが出て、マニフェストが `signature_required: true` のコネクタは install/update を拒否する。それ以外は検証なしで動く(ローカル/dev のみ許容)。
 
 ### シミュレータ統合(設備なし)
 
