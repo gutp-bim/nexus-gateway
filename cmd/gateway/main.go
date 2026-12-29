@@ -386,7 +386,13 @@ bacnet:<provisioning-connector-id>.`)
 			slog.Error("provisioning file is not a regular file", "path", *provFile)
 			os.Exit(1)
 		}
-		return provisioning.NewFileClient(*provFile, *provConnID, cmap)
+		fc := provisioning.NewFileClient(*provFile, *provConnID, cmap)
+		// A local file is the operator's to fix, so refuse to start on it (#209).
+		// Other read errors keep their existing handling in the sync loop.
+		if result, err := fc.Fetch(ctx, ""); err == nil {
+			exitIfAmbiguous(*provFile, result.Entries)
+		}
+		return fc
 	}
 
 	var provClient provisioning.Client
@@ -451,6 +457,7 @@ bacnet:<provisioning-connector-id>.`)
 			slog.Error("load point list failed", "err", err)
 			os.Exit(1)
 		}
+		exitIfAmbiguous(*plFile, entries)
 		resolver.Update(entries)
 	}
 
@@ -769,6 +776,15 @@ func startDevSim(ctx context.Context, js jetstream.JetStream, reg *lifecycle.Reg
 		<-ctx.Done()
 		reg.SetRunning("sim-01", "", false)
 	}()
+}
+
+// exitIfAmbiguous stops startup when a local point list maps one native address to
+// more than one point.
+func exitIfAmbiguous(path string, entries []pointlist.Entry) {
+	if _, ambiguous := pointlist.SplitAmbiguous(entries); ambiguous != nil {
+		slog.Error("point list file is ambiguous", "path", path, "err", ambiguous)
+		os.Exit(1)
+	}
 }
 
 func loadFixtureEntries(path string) ([]pointlist.Entry, error) {

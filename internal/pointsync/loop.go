@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"nexus-gateway/internal/metrics"
 	"nexus-gateway/internal/pointlist"
 	"nexus-gateway/internal/provisioning"
 )
@@ -72,6 +73,11 @@ func (l *Loop) Run(ctx context.Context) {
 		if err := l.resolver.Load(l.cfg.PersistPath); err != nil {
 			slog.Warn("pointsync: load persisted snapshot failed", "err", err)
 		}
+		// A snapshot written before ambiguous lists were rejected may hold one.
+		if unique, ambiguous := pointlist.SplitAmbiguous(l.resolver.Snapshot()); ambiguous != nil {
+			slog.Error("pointsync: persisted point list is ambiguous; dropping the conflicting points", "err", ambiguous)
+			l.resolver.Update(unique)
+		}
 	}
 
 	state := &syncState{}
@@ -116,12 +122,34 @@ func (l *Loop) sync(ctx context.Context, s *syncState) {
 		return // 304 — unchanged
 	}
 
-	if result.Full {
-		s.entries = result.Entries
-	} else {
-		s.entries = applyDiff(s.entries, result)
+	entries := result.Entries
+	if !result.Full {
+		entries = applyDiff(s.entries, result)
 	}
 
+	unique, ambiguous := pointlist.SplitAmbiguous(entries)
+	if ambiguous != nil {
+		metrics.SetPointListAmbiguous(len(ambiguous.Addresses))
+		// The applied revision does not advance, so every poll fetches and reports the
+		// list again until its source is corrected. After a full list, ask for a full
+		// one again: a fallback client may have switched source, and then s.etag
+		// belongs to the previous one.
+		if result.Full {
+			s.etag = ""
+		}
+		if len(l.resolver.Snapshot()) > 0 {
+			slog.Error("pointsync: point list rejected, keeping the previous one", "etag", result.ETag, "err", ambiguous)
+			return
+		}
+		// With nothing to keep, one bad row must not cost every other point.
+		slog.Error("pointsync: point list is ambiguous; starting without the conflicting points",
+			"etag", result.ETag, "count", len(unique), "err", ambiguous)
+		l.resolver.Update(unique)
+		return
+	}
+	metrics.SetPointListAmbiguous(0)
+
+	s.entries = entries
 	l.resolver.Update(s.entries)
 	s.etag = result.ETag
 	l.mu.Lock()
@@ -142,8 +170,10 @@ func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointli
 	// (connectorID, localID) so we can remove stale entries when a PointID is renamed.
 	byID := make(map[string]pointlist.Entry, len(current))
 	byLocal := make(map[string]string, len(current)) // connectorID+"\x00"+localID → pointID
+	known := make(map[string]bool, len(current))
 	for _, e := range current {
 		byID[e.PointID] = e
+		known[e.PointID] = true
 		if e.ReleaseOf == "" {
 			byLocal[e.ConnectorID+"\x00"+e.LocalID] = e.PointID
 		}
@@ -155,11 +185,14 @@ func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointli
 		byID[e.PointID] = e
 	}
 	for _, e := range r.Changed {
-		// If the PointID was renamed, delete the old entry so the resolver does not
-		// see two entries for the same (connectorID, localID) with different pointIDs
-		// (map iteration order is non-deterministic → flaky Resolve results).
-		if oldPID := byLocal[e.ConnectorID+"\x00"+e.LocalID]; e.ReleaseOf == "" && oldPID != "" && oldPID != e.PointID {
-			delete(byID, oldPID)
+		// If the PointID was renamed, delete the old entry so the list does not hold
+		// two entries for the same (connectorID, localID). A PointID that already
+		// existed is not a rename: it moved onto the address, and if the address is
+		// still taken that conflict must surface, not silently remove the other point.
+		if oldPID := byLocal[e.ConnectorID+"\x00"+e.LocalID]; e.ReleaseOf == "" && oldPID != "" && oldPID != e.PointID && !known[e.PointID] {
+			if old := byID[oldPID]; old.ConnectorID == e.ConnectorID && old.LocalID == e.LocalID {
+				delete(byID, oldPID)
+			}
 		}
 		byID[e.PointID] = e
 	}

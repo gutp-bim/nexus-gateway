@@ -78,7 +78,7 @@ Sizes are relative (S / M / L).
   - Both READMEs: `frames = points x (outage seconds / poll interval seconds)`, with an example.
   - Optional startup log of the estimate. The gateway does not know each connector's poll interval,
     so state the assumed interval in the log line.
-- [ ] **FEAT-066: Reject ambiguous native addresses** (M, #209 option 3)
+- [x] **FEAT-066: Reject ambiguous native addresses** (M, #209 option 3)
   - Detect two non-release entries that share `(connector_id, local_id)` but have different
     `point_id`s. Today the later one silently wins, so telemetry is filed under the wrong point.
   - Cover every entry route: fixture, CSV, HTTP full and delta sync, and the persisted snapshot.
@@ -117,7 +117,8 @@ FEAT-060 to FEAT-062 are ordered because they share the BACnet client and its te
   the value may be a manual substitute; IN_ALARM and OVERRIDDEN stay `Good`.
 - **D2 (FEAT-066): reaction to a duplicate.** Adopted: refuse to start for a local file; for a live
   sync, keep the previous list, log an error and expose a metric, so that one bad row in Building OS
-  does not stop a running gateway.
+  does not stop a running gateway. With no previous list (first start), apply the new one without
+  the conflicting points.
 - **D3 (Wave 3): timing.** Not needed while each simulator is a single Device. It is needed before
   the first real BACnet network (E2E-05 on #209).
 
