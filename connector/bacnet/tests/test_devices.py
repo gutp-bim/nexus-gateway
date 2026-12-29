@@ -177,6 +177,24 @@ async def test_retry_of_a_write_in_progress_is_recognised_after_many_others(monk
 
 
 @pytest.mark.asyncio
+async def test_slow_write_is_remembered_after_it_finishes(monkeypatch):
+    monkeypatch.setattr("bacnet_connector.write_handler._DEDUP_MAX", 3)
+    net = Net()
+    handler = WriteHandler(config({101: "a", 102: "b"}), net)
+    slow = Msg(102, 1.0, control_id="x")
+    await handler.dispatch(slow)
+    await asyncio.sleep(0)
+    for i in range(3):
+        await handler.handle(Msg(101, 2.0, control_id=f"during-{i}"))
+    await slow.replied.wait()
+    await handler.handle(Msg(101, 2.0, control_id="after"))
+    retry = Msg(102, 1.0, control_id="x")
+    await handler.handle(retry)
+    assert retry.reply == "ok"
+    assert [w for w in net.writes if w[1] == 102] == [("b", 102, 1.0)]
+
+
+@pytest.mark.asyncio
 async def test_cov_is_renewed_when_a_device_comes_back():
     class Flaky(Net):
         up = False

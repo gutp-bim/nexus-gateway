@@ -141,6 +141,9 @@ class WriteHandler:
             return WriteReply(success=False, response=f"device_error: {exc}")
 
     def _cache(self, control_id: str, result: WriteReply) -> None:
+        # Re-insert at the end: the slot was reserved on arrival, and a slow write must not
+        # be the next to go once it finishes.
+        self._dedup.pop(control_id, None)
         if len(self._dedup) >= _DEDUP_MAX:
             # Evict the oldest finished entry (insertion-ordered dict). One still in
             # progress (None) must stay, or a retry would write a second time.
