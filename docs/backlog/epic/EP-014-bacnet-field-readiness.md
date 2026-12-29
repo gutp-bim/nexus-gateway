@@ -62,9 +62,10 @@ Sizes are relative (S / M / L).
     `limit-severities-for-sarif: true`. The failing log says "Building SARIF report with all
     severities", so `exit-code: 1` fires on any fixable finding, such as the HIGH in
     `klauspost/compress` 1.20.0.
-  - Set `limit-severities-for-sarif: true` in `connector-publish.yml`. This is the shared workflow, so
-    it fixes the gate for every connector that uses it. To keep lower severities in code scanning,
-    use a separate non-gating SARIF scan instead.
+  - Split the scan in `connector-publish.yml`: a SARIF report of all severities that never fails, a
+    gate on fixable CRITICAL vulnerabilities, and a gate on secrets. This is the shared workflow, so
+    it fixes the gate for every connector that uses it. `limit-severities-for-sarif: true` alone
+    would hide lower severities and let HIGH secrets such as private keys through.
   - Bump `klauspost/compress` to 1.20.2 or later.
   - Done when `publish-sim-connector` passes. A passing run pushes an image, so it needs approval.
 

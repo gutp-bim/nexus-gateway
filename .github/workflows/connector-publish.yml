@@ -64,26 +64,42 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # ── Vulnerability gate ──────────────────────────────────────────────────
-      # CRITICAL vulnerabilities abort the pipeline; no image is pushed.
-      - name: Trivy vulnerability scan
+      # ── Vulnerability report ────────────────────────────────────────────────
+      # Every severity goes to code scanning; this scan never fails the job.
+      - name: Trivy report (all severities)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ inputs.image-name }}:ci-scan
           format: sarif
           output: trivy-results.sarif
-          exit-code: "1"
-          severity: CRITICAL
-          # Without this, trivy-action drops `severity` for SARIF and the gate fails on
-          # any fixable finding (#231).
-          limit-severities-for-sarif: true
-          ignore-unfixed: true
+          exit-code: "0"
 
       - name: Upload Trivy SARIF results
-        if: always()
         uses: github/codeql-action/upload-sarif@v4.39.7
         with:
           sarif_file: trivy-results.sarif
+
+      # ── Gates ───────────────────────────────────────────────────────────────
+      # CRITICAL vulnerabilities or any secret abort the pipeline; no image is pushed.
+      # Do not merge these with the report: for SARIF, trivy-action ignores `severity`,
+      # which made this gate fail on any fixable finding (#231).
+      - name: Trivy gate (CRITICAL vulnerabilities)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ inputs.image-name }}:ci-scan
+          scanners: vuln
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+          ignore-unfixed: true
+
+      - name: Trivy gate (secrets)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ inputs.image-name }}:ci-scan
+          scanners: secret
+          format: table
+          exit-code: "1"
 
       # ── SBOM generation ─────────────────────────────────────────────────────
       - name: Generate SBOM (Syft / SPDX)
