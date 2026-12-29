@@ -18,6 +18,19 @@ def test_to_scalar_preserves_telemetry_types():
     assert _to_scalar("running") == "running"
 
 
+@pytest.mark.asyncio
+async def test_undecodable_value_is_not_telemetry():
+    """bacpypes3 0.2 returns a decode exception in the value slot of the result row."""
+    from unittest.mock import AsyncMock
+    from bacpypes3.primitivedata import ObjectIdentifier
+    app = AsyncMock()
+    app.read_property_multiple.return_value = [
+        (ObjectIdentifier("analogInput,0"), "present-value", None, ValueError("bad data")),
+    ]
+    rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, [("analogInput,0", "presentValue")])
+    assert rows == [("analogInput,0", None, None)]
+
+
 class HangingApp:
     """bacpypes3 Application stub whose read never returns — simulates a dead device."""
 

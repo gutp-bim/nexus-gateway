@@ -27,6 +27,11 @@ def _to_scalar(raw: object) -> float | str | bool | None:
     """Convert a bacpypes3 primitive to a supported telemetry JSON scalar."""
     if raw is None or isinstance(raw, (Null, ErrorType)):
         return None
+    if isinstance(raw, BaseException):
+        # bacpypes3 >= 0.2 hands back a decode failure as the property value;
+        # str() below would publish the error text as Good telemetry.
+        logger.warning("bacnet: undecodable property value: %s", describe_error(raw))
+        return None
     if isinstance(raw, bool):
         return raw
     if isinstance(raw, str):
