@@ -124,6 +124,7 @@ bacnet:<provisioning-connector-id>.`)
 	connectorNetwork := flag.String("connector-network", envOrDefault("CONNECTOR_NETWORK", ""), "Docker network name to attach managed connector containers to (e.g. nexus-gateway_default); empty = Docker default bridge")
 	cosignIdentity := flag.String("cosign-identity", envOrDefault("COSIGN_IDENTITY", ""), "Expected certificate identity for keyless cosign verification (ADR-0006)")
 	cosignOIDCIssuer := flag.String("cosign-oidc-issuer", envOrDefault("COSIGN_OIDC_ISSUER", ""), "Expected OIDC issuer for keyless cosign verification (ADR-0006)")
+	cosignGitHubRepo := flag.String("cosign-github-repository", envOrDefault("COSIGN_GITHUB_REPOSITORY", ""), "Expected GitHub repository (owner/name) whose workflow run signed the image, for keyless cosign verification; set it when --cosign-identity is a reusable workflow (ADR-0006)")
 	flag.Parse()
 
 	// Fail fast on obviously invalid numeric configuration rather than running
@@ -131,6 +132,10 @@ bacnet:<provisioning-connector-id>.`)
 	// will actually use: point-sync-interval is always used, but the dev-sim and
 	// catalog-poll intervals are inert unless their feature is enabled, so
 	// rejecting them then would regress previously-harmless input.
+	if (*catalogURL != "" || *catalogFile != "") && *cosignKey != "" && *cosignGitHubRepo != "" {
+		slog.Error("--cosign-github-repository only works with keyless verification; it cannot be combined with --cosign-key")
+		os.Exit(1)
+	}
 	if *sfCap <= 0 {
 		slog.Error("invalid --sf-cap / SF_CAP: capacity must be positive (a non-positive ring buffer drops every frame)", "value", *sfCap)
 		os.Exit(1)
@@ -217,7 +222,7 @@ bacnet:<provisioning-connector-id>.`)
 	// signature verification is active when it is inert.
 	cosignMode := "n/a"
 	if catalogConfigured {
-		cosignMode = describeSource(*cosignKey != "", "keyed", *cosignIdentity != "" || *cosignOIDCIssuer != "", "keyless", "disabled")
+		cosignMode = describeSource(*cosignKey != "", "keyed", *cosignIdentity != "" || *cosignOIDCIssuer != "" || *cosignGitHubRepo != "", "keyless", "disabled")
 	}
 	logLevel, logFormat := logging.Resolved()
 	slog.Info("resolved configuration",
@@ -610,15 +615,20 @@ bacnet:<provisioning-connector-id>.`)
 		if catalogClient != nil {
 			allowlist := splitComma(*catalogAllowlist)
 			var verifier catalog.Verifier
-			// An issuer alone is incomplete: cosign then refuses every image, which is
+			// An issuer or repository alone is incomplete: cosign then refuses every image, which is
 			// safer than running without verification.
-			if *cosignKey != "" || *cosignIdentity != "" || *cosignOIDCIssuer != "" {
+			if *cosignKey != "" || *cosignIdentity != "" || *cosignOIDCIssuer != "" || *cosignGitHubRepo != "" {
 				verifier = catalog.CosignVerifier{
 					KeyPath:    *cosignKey,
 					Identity:   *cosignIdentity,
 					OIDCIssuer: *cosignOIDCIssuer,
+
+					GitHubRepository: *cosignGitHubRepo,
 				}
-				slog.Info("catalog: cosign verification enabled", "key", *cosignKey, "identity", *cosignIdentity)
+				slog.Info("catalog: cosign verification enabled", "key", *cosignKey, "identity", *cosignIdentity, "github_repository", *cosignGitHubRepo)
+				if *cosignKey == "" && *cosignGitHubRepo == "" && strings.HasPrefix(*cosignIdentity, "https://github.com/") {
+					slog.Warn("catalog: if --cosign-identity is a reusable workflow, any repository that can call it can sign accepted images; set --cosign-github-repository")
+				}
 			} else {
 				verifier = catalog.UnconfiguredVerifier{}
 				slog.Warn("catalog: cosign verification disabled — connectors with signature_required cannot be installed or updated; set --cosign-key or --cosign-identity before production use (ADR-0006)")
