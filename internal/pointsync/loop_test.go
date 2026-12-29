@@ -6,12 +6,14 @@ package pointsync_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"nexus-gateway/internal/metrics"
 	"nexus-gateway/internal/pointlist"
 	"nexus-gateway/internal/pointsync"
 	"nexus-gateway/internal/provisioning"
@@ -312,5 +314,116 @@ func (m *twoStageMock) Fetch(_ context.Context, _ string) (*provisioning.FetchRe
 		return m.diffResult, nil
 	default:
 		return nil, nil
+	}
+}
+
+// syncOnce runs the loop until its first sync has completed.
+func syncOnce(t *testing.T, loop *pointsync.Loop) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { loop.Run(ctx); close(done) }()
+	<-loop.Ready()
+	cancel()
+	<-done
+}
+
+func entry(local, point string) pointlist.Entry {
+	return pointlist.Entry{ConnectorID: "c1", Protocol: "sim", LocalID: local, PointID: point}
+}
+
+// An ambiguous list costs only the points that newly conflict (#209): the address
+// keeps the point it had, and everything else is applied.
+func TestLoop_AmbiguousList(t *testing.T) {
+	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+	path := filepath.Join(t.TempDir(), "pl.json")
+	mock := provisioning.NewMock([]pointlist.Entry{entry("l1", "p1")})
+	resolver := pointlist.NewSynced(nil)
+	revalidate := make(chan struct{})
+	cfg := pointsync.Config{Interval: time.Hour, PersistPath: path}
+	loop := pointsync.New(mock, resolver, cfg).WithRevalidate(revalidate)
+	go loop.Run(t.Context())
+	<-loop.Ready()
+	applied := loop.AppliedRevision()
+
+	bad := []pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3"), entry("l5", "p5"), entry("l5", "p6")}
+	check := func(r *pointlist.SyncedResolver) {
+		t.Helper()
+		pid, _ := r.Resolve("c1", "l1")
+		assert.Equal(t, "p1", pid, "a working point keeps its address")
+		_, ok := r.ResolveReverse("p2")
+		assert.False(t, ok, "the newcomer receives no commands")
+		_, ok = r.Resolve("c1", "l5")
+		assert.False(t, ok, "an address new in conflict resolves to neither")
+		pid, _ = r.Resolve("c1", "l3")
+		assert.Equal(t, "p3", pid, "the rest of the list is applied")
+	}
+	mock.SetEntries(bad)
+	revalidate <- struct{}{}
+	require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == 2 }, 2*time.Second, time.Millisecond)
+	check(resolver)
+	assert.Equal(t, applied, loop.AppliedRevision(), "Building OS must not see the list as applied")
+
+	// A restart neither forgets the owner nor loses the usable points.
+	restarted := pointlist.NewSynced(nil)
+	syncOnce(t, pointsync.New(provisioning.NewMock(bad), restarted, cfg))
+	check(restarted)
+
+	mock.SetEntries([]pointlist.Entry{entry("l1", "p1"), entry("l2", "p2")})
+	revalidate <- struct{}{}
+	require.Eventually(t, func() bool { return loop.AppliedRevision() == mock.CurrentETag() }, 2*time.Second, time.Millisecond)
+	assert.Zero(t, metrics.PointListAmbiguous())
+	pid, _ := resolver.Resolve("c1", "l2")
+	assert.Equal(t, "p2", pid)
+}
+
+// A snapshot persisted by an older version may already hold a conflict.
+func TestLoop_AmbiguousPersistedSnapshotIsFiltered(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pl.json")
+	old := pointlist.NewSynced(nil)
+	old.Update([]pointlist.Entry{entry("l1", "p1"), entry("l1", "p2"), entry("l3", "p3")})
+	require.NoError(t, old.Persist(path))
+
+	resolver := pointlist.NewSynced(nil)
+	syncOnce(t, pointsync.New(&errorClient{}, resolver, pointsync.Config{Interval: time.Hour, PersistPath: path}))
+	_, ok := resolver.Resolve("c1", "l1")
+	assert.False(t, ok)
+	_, ok = resolver.Resolve("c1", "l3")
+	assert.True(t, ok)
+}
+
+type errorClient struct{}
+
+func (*errorClient) Fetch(context.Context, string) (*provisioning.FetchResult, error) {
+	return nil, fmt.Errorf("unreachable")
+}
+
+// A diff that moves an existing point onto an occupied address is a conflict, not a
+// rename: it used to delete the point already there. A swap is not a conflict.
+func TestLoop_DiffMovesExistingPoints(t *testing.T) {
+	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+	for name, tc := range map[string]struct {
+		changed   []pointlist.Entry
+		wantL1    string
+		ambiguous int64
+		points    int
+	}{
+		"onto an occupied address": {[]pointlist.Entry{entry("l1", "p2")}, "p1", 1, 1},
+		"swap":                     {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1")}, "p2", 0, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &twoStageMock{initialEntries: []pointlist.Entry{entry("l1", "p1"), entry("l2", "p2")}, initialETag: "v1",
+				diffResult: &provisioning.FetchResult{ETag: "v2", Changed: tc.changed}}
+			resolver := pointlist.NewSynced(nil)
+			revalidate := make(chan struct{})
+			loop := pointsync.New(m, resolver, pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
+			go loop.Run(t.Context())
+			<-loop.Ready()
+			metrics.SetPointListAmbiguous(-1) // so the second sync is observable
+			revalidate <- struct{}{}
+			require.Eventually(t, func() bool { return metrics.PointListAmbiguous() == tc.ambiguous }, 2*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { pid, _ := resolver.Resolve("c1", "l1"); return pid == tc.wantL1 }, 2*time.Second, time.Millisecond)
+			assert.Len(t, resolver.Snapshot(), tc.points)
+		})
 	}
 }

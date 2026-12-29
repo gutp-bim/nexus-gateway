@@ -26,6 +26,10 @@ var (
 	// ADR-0003). Only meaningful when --provisioning-mode=fallback is active;
 	// stays false otherwise.
 	provisioningPromoted atomic.Bool
+
+	// ambiguousAddresses counts the native addresses that more than one point
+	// claimed in the most recent Point List received (#209).
+	ambiguousAddresses atomic.Int64
 )
 
 // IncNormalizerInvalid counts a Common Event the Normalizer could not parse
@@ -63,6 +67,13 @@ func SetUplinkConnected(v bool) { uplinkConnected.Store(v) }
 
 // UplinkConnected reports whether the Building OS telemetry uplink is currently healthy.
 func UplinkConnected() bool { return uplinkConnected.Load() }
+
+// SetPointListAmbiguous records how many native addresses more than one point
+// claimed in the most recent Point List received; 0 once a clean list arrives.
+func SetPointListAmbiguous(n int) { ambiguousAddresses.Store(int64(n)) }
+
+// PointListAmbiguous returns the current ambiguous-address count.
+func PointListAmbiguous() int64 { return ambiguousAddresses.Load() }
 
 // b2f maps a boolean gauge to its Prometheus 1/0 representation.
 func b2f(v bool) int {

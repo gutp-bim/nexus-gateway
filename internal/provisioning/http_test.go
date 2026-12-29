@@ -479,3 +479,21 @@ func TestHTTPClient_ReleasePointDoesNotWarn(t *testing.T) {
 	assert.Equal(t, "target", result.Entries[0].ReleaseOf)
 	assert.Empty(t, buf.String())
 }
+
+// Half a native address must not become a local_id: every point missing the same part
+// would share it and look like a conflict (#209).
+func TestHTTPClient_IncompleteNativeAddressIsNotALocalID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"revision":"v1","full":true,"points":[
+			{"pointId":"p1","native":{"protocol":"bacnet","objectType":"analogValue"}},
+			{"pointId":"p2","native":{"protocol":"bacnet","objectType":"analogValue","instanceNo":"2"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := provisioning.NewHTTPClient(srv.URL, "gw", map[string]string{"bacnet": "b1"}, provisioning.TLSOptions{})
+	require.NoError(t, err)
+	result, err := c.Fetch(t.Context(), "")
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 2)
+	assert.Empty(t, result.Entries[0].LocalID)
+	assert.Equal(t, "analogValue,2", result.Entries[1].LocalID)
+}

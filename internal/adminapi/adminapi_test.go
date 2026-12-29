@@ -829,6 +829,16 @@ func TestMetrics_IncludesProvisioningPromoted(t *testing.T) {
 	assert.Contains(t, body, "provisioning_fallback_promoted 1")
 }
 
+func TestMetrics_IncludesPointListAmbiguous(t *testing.T) {
+	metrics.SetPointListAmbiguous(2)
+	t.Cleanup(func() { metrics.SetPointListAmbiguous(0) })
+
+	rec := httptest.NewRecorder()
+	adminapi.NewServer(&mockManager{}, &mockMonitor{}, adminapi.ServerOptions{}).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	assert.Contains(t, rec.Body.String(), "\npointlist_ambiguous_addresses 2\n")
+}
+
 func TestMetrics_ProvisioningPromoted_DefaultsToZero(t *testing.T) {
 	metrics.SetProvisioningPromoted(false)
 
