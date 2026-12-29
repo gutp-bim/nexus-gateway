@@ -1,6 +1,7 @@
 .git
 .tmp-go-cache
 secrets
+admin-ui
 data
 nats-data
 connector/bacnet/.venv

@@ -9,7 +9,7 @@
       "network": [],
       "mounts": []
     },
-    "signature_required": false
+    "signature_required": true
   },
   {
     "name": "bacnet-connector",
