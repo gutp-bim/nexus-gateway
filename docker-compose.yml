@@ -104,6 +104,10 @@ services:
       # Connector Catalog (ADR-0006): file-backed for dev; replace with CATALOG_URL in production.
       - CATALOG_FILE=/fixtures/catalog.json
       - CATALOG_ALLOWLIST=ghcr.io
+      # Keyless cosign verification; without it, connectors with signature_required
+      # cannot be installed (values: docs/connector-spec.md §7.3).
+      - COSIGN_IDENTITY=${COSIGN_IDENTITY:-}
+      - COSIGN_OIDC_ISSUER=${COSIGN_OIDC_ISSUER:-}
       # CONNECTOR_NETWORK tells the gateway which Docker network to attach managed
       # connector containers to so they can reach NATS and other stack services.
       - CONNECTOR_NETWORK=nexus-gateway_default

@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 )
@@ -46,7 +47,16 @@ func (v CosignVerifier) Verify(ctx context.Context, imageRef string) error {
 	return nil
 }
 
-// NoopVerifier always succeeds — for dev/CI environments where cosign is not available.
+// ErrNoVerifier means that an image needs a signature check but no cosign key or identity is configured.
+var ErrNoVerifier = errors.New("catalog: signature required but verification is not configured: set --cosign-key, or --cosign-identity and --cosign-oidc-issuer")
+
+// UnconfiguredVerifier refuses every image. The gateway uses it when it has no cosign
+// settings, so that a manifest with signature_required never runs unchecked (ADR-0006).
+type UnconfiguredVerifier struct{}
+
+func (UnconfiguredVerifier) Verify(context.Context, string) error { return ErrNoVerifier }
+
+// NoopVerifier always succeeds. For tests only.
 type NoopVerifier struct{}
 
 func (NoopVerifier) Verify(_ context.Context, _ string) error { return nil }

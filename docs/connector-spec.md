@@ -618,7 +618,10 @@ By default, only images from `ghcr.io` are allowed. The gateway operator sets `C
 When `signature_required: true`:
 
 - **Keyed**: set `COSIGN_KEY_FILE` on the gateway. The image signature must match the public key.
-- **Keyless (Sigstore)**: set `COSIGN_IDENTITY` and `COSIGN_OIDC_ISSUER`. The certificate chain is verified against the Sigstore transparency log.
+- **Keyless (Sigstore)**: set `COSIGN_IDENTITY` and `COSIGN_OIDC_ISSUER`. The certificate chain is verified against the Sigstore transparency log. For images published by this repository's workflow, the issuer is `https://token.actions.githubusercontent.com` and the identity is expected to be the reusable workflow, `https://github.com/gutp-bim/nexus-gateway/.github/workflows/connector-publish.yml@refs/heads/master`.
+- **Neither set**: install and update are refused.
+
+The gateway calls the `cosign` CLI, which `Dockerfile.gateway` includes. A gateway run outside that image needs `cosign` on its `PATH`. Keyless verification also needs network access to Sigstore.
 
 ### 7.4 Catalog Server HTTP API
 
@@ -652,7 +655,7 @@ Triggered by `POST /connectors/{name}/install` on the Admin API (requires `gatew
 1. Fetch manifest from the catalog by `{name}`.
 2. Validate: digest format, registry allowlist, `min_gateway_version`.
 3. Pull the digest-pinned image reference (`image@sha256:…`). Registry is never contacted if validation fails.
-4. If `signature_required: true`: verify cosign signature. Container is never created if verification fails.
+4. If `signature_required: true`: verify cosign signature. Container is never created if verification fails. Without the flag, an image of the same name that exists locally is used instead of the pull in step 3 (development only).
 5. Register the connector spec and start the container with the declared `permissions` only.
 
 An unsigned image, a digest mismatch, or a registry outside the allowlist causes the install to fail — **the container is never started**.

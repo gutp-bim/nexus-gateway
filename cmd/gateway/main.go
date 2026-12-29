@@ -618,8 +618,8 @@ bacnet:<provisioning-connector-id>.`)
 				}
 				slog.Info("catalog: cosign verification enabled", "key", *cosignKey, "identity", *cosignIdentity)
 			} else {
-				verifier = catalog.NoopVerifier{}
-				slog.Warn("catalog: cosign verification disabled — set --cosign-key or --cosign-identity before production use (ADR-0006)")
+				verifier = catalog.UnconfiguredVerifier{}
+				slog.Warn("catalog: cosign verification disabled — connectors with signature_required cannot be installed or updated; set --cosign-key or --cosign-identity before production use (ADR-0006)")
 			}
 			gi := &gatewayInstaller{
 				mgr:       connMgr,

@@ -217,7 +217,7 @@ NATS_URL=nats://localhost:14222 go run ./cmd/gateway --dev-sim
 | `--cosign-identity` | `COSIGN_IDENTITY` | – | Expected certificate identity for **keyless** cosign verification (ADR-0006) |
 | `--cosign-oidc-issuer` | `COSIGN_OIDC_ISSUER` | – | Expected OIDC issuer for keyless cosign verification (ADR-0006) |
 
-> **Production (ADR-0006):** set the cosign flags (`--cosign-key`, or `--cosign-identity` + `--cosign-oidc-issuer` for keyless) so connector images are signature-verified before install/update. With none set, verification is disabled and the gateway logs a warning at startup — acceptable for local/dev only.
+> **Production (ADR-0006):** set the cosign flags (`--cosign-key`, or `--cosign-identity` + `--cosign-oidc-issuer` for keyless) so connector images are signature-verified before install/update. With none set, the gateway logs a warning at startup and refuses to install or update connectors whose manifest has `signature_required: true`; other connectors run unverified, which is acceptable for local/dev only.
 
 > `SF_CAP` and `--version` are new in the observability quick-wins change; the `--sf-cap` env fallback mirrors `SF_DB`.
 
