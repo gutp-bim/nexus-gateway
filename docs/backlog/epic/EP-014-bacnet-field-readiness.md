@@ -83,7 +83,7 @@ Sizes are relative (S / M / L).
     `point_id`s. Today the later one silently wins, so telemetry is filed under the wrong point.
   - Cover every entry route: fixture, CSV, HTTP full and delta sync, and the persisted snapshot.
   - The existing key is enough, so this does not wait for the `DeviceRef` clean-up in FEAT-068.
-- [ ] **FEAT-067: TypeScript 7 for the Admin UI** (S, #96)
+- [x] **FEAT-067: TypeScript 7 for the Admin UI** (S, #96)
 
 ### Wave 3: multiple BACnet Devices (#209)
 
