@@ -58,12 +58,25 @@ def make_event(
     return json.dumps(body).encode()
 
 
+# The value was read but its status-flags could not be: quality is unverified.
+STATUS_UNAVAILABLE = "status-unavailable"
+
+
 # BACnet status-code to Common Event quality mapping.
 def bacnet_quality(status: str | None) -> str:
-    """Map a BACnet status-code string to Common Event quality."""
+    """Map a BACnet status-code or status-flags string to Common Event quality.
+
+    status-unavailable and out-of-service fall through to
+    Uncertain: an out-of-service value may be a manual substitute for the input.
+    """
     if status is None:
         return "Good"
     s = status.lower()
+    flags = set(s.split(";"))
+    if "fault" in flags:
+        return "Bad"
+    if flags <= {"in-alarm", "overridden"}:
+        return "Good"  # the value itself is still the device's own reading
     if "no-error" in s or s == "":
         return "Good"
     if "comm-failure" in s or "unreachable" in s or "timeout" in s:

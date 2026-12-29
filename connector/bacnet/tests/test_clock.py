@@ -112,6 +112,20 @@ async def test_unit_probe_failure(unit):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status,quality", [("out-of-service", "stable_unfenced"), ("fault", "missing")])
+async def test_only_a_faulted_clock_is_rejected(status, quality):
+    class Flagged(Responses):
+        async def read_property_multiple(self, address, device_id, requests):
+            rows = await super().read_property_multiple(address, device_id, requests)
+            return [(o, v, status if o in self.clocks and requests[0][1] == "presentValue" else s) for o, v, s in rows]
+
+    js = AsyncMock()
+    await Connector(config(), Flagged({"analogValue,87": [120] * 3}), js)._poll_all()
+    events = [json.loads(call.args[1]) for call in js.publish.call_args_list]
+    assert [e["attributes"]["sim_time_quality"] for e in events] == [quality] * 2
+
+
+@pytest.mark.asyncio
 async def test_partial_equipment_failure_does_not_create_a_value():
     _, events, _ = await poll([120] * 3, fail_point="analogInput,17", unit=73)
     assert len(events) == 1 and events[0]["local_id"] == "analogInput,29"
