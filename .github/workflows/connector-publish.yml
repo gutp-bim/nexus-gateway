@@ -74,6 +74,9 @@ jobs:
           output: trivy-results.sarif
           exit-code: "1"
           severity: CRITICAL
+          # Without this, trivy-action drops `severity` for SARIF and the gate fails on
+          # any fixable finding (#231).
+          limit-severities-for-sarif: true
           ignore-unfixed: true
 
       - name: Upload Trivy SARIF results
