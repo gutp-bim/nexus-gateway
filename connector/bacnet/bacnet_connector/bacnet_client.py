@@ -14,6 +14,7 @@ from bacpypes3.apdu import AbortPDU, AbortReason, ErrorPDU, ErrorRejectAbortNack
 from bacpypes3.basetypes import ErrorCode, ErrorType, PropertyIdentifier, StatusFlags
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import BitString, ObjectIdentifier, Null, Real
+from bacpypes3.service.cov import SubscriptionContextManager
 
 from bacnet_connector.connector import BACnetClient, describe_error
 from bacnet_connector.event import STATUS_UNAVAILABLE
@@ -31,6 +32,7 @@ _BACKOFF_LONGEST = 86400.0
 
 _COV_BACKOFF_INITIAL = 5.0   # seconds before first COV retry
 _COV_BACKOFF_CAP = 300.0     # maximum backoff (5 minutes)
+_COV_LAPSE_CHECK = 30.0      # seconds between checks that a quiet subscription is still alive
 _COV_GIVE_UP_AFTER = 5       # consecutive failures before abandoning COV for this point
 
 
@@ -70,6 +72,23 @@ def _status_text(raw: object) -> str | None:
 def _unanswered(exc: BaseException) -> bool:
     """Whether the device never replied, as opposed to refusing the request."""
     return isinstance(exc, asyncio.TimeoutError) or (isinstance(exc, AbortPDU) and exc.reason in _NO_ANSWER)
+
+
+async def _next_cov_value(cov: SubscriptionContextManager) -> tuple[object, object]:
+    """The next notified property, or an exception once the subscription has lapsed.
+
+    bacpypes3 renews a subscription in a background task and drops its failure, after
+    which get_value() would wait forever.
+    """
+    getter = asyncio.create_task(cov.get_value())
+    try:
+        while not (await asyncio.wait({getter}, timeout=_COV_LAPSE_CHECK))[0]:
+            refresh = cov.refresh_subscription_task
+            if refresh is not None and refresh.done():
+                refresh.result()
+        return getter.result()
+    finally:
+        getter.cancel()
 
 
 class Bacpypes3Client(BACnetClient):
@@ -289,7 +308,7 @@ class Bacpypes3Client(BACnetClient):
                     while True:
                         try:
                             # get_value() decodes the next PropertyValue from the queue.
-                            prop_id, prop_value = await cov.get_value()
+                            prop_id, prop_value = await _next_cov_value(cov)
                         except Exception:
                             await flush(missing_flags=STATUS_UNAVAILABLE)
                             raise

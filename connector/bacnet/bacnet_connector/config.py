@@ -76,8 +76,16 @@ def _load_points() -> list[PointConfig]:
     return _parse_points(raw, "BACNET_POINTS_FILE")
 
 
-def _parse_devices(raw: str) -> dict[int, str]:
-    """Parse BACNET_DEVICES, the static Device instance to address table (ADR-0012)."""
+# [network:]station, where the station is an IPv4 address with optional port or a MAC.
+_STATION = re.compile(r"(\d+:)?(\d+(\.\d+){3}(:\d+)?|0x([0-9A-Fa-f]{2})+|\d+)")
+
+
+def _parse_devices(raw: str, local_address: str) -> dict[int, str]:
+    """Parse BACNET_DEVICES, the static Device instance to address table (ADR-0012).
+
+    Host names are refused: resolving one blocks every Device's polling, and one
+    missing DNS record would take the others down.
+    """
     def pairs(items: list) -> dict:
         if len({key for key, _ in items}) != len(items):
             raise ConfigError("BACNET_DEVICES: a Device instance is listed twice")
@@ -96,12 +104,13 @@ def _parse_devices(raw: str) -> dict[int, str]:
         if device is None or device in devices:
             raise ConfigError(f"BACNET_DEVICES: {key!r} is not a Device instance, or is listed twice")
         try:
-            if not isinstance(address, str):
-                raise ValueError("not a string")
+            if not isinstance(address, str) or not _STATION.fullmatch(address):
+                raise ValueError("expected IP[:port] or network:station")
             target = Address(address)
-            if not (target.is_localstation or target.is_remotestation):
-                raise ValueError("not the address of one station")
-        except (ValueError, RuntimeError) as exc:  # RuntimeError: unresolvable host name
+            if target.is_remotestation and "/" not in local_address:
+                raise ValueError("a routed Device needs BACNET_LOCAL_ADDRESS with a network mask, "
+                                 "e.g. 192.0.2.5/24, to find its router by broadcast")
+        except ValueError as exc:
             raise ConfigError(f"BACNET_DEVICES[{key}]: invalid address {address!r}: {exc}") from None
         # Two Devices at one address would be one device read under two names.
         other = addresses.setdefault(str(target), device)
@@ -335,7 +344,7 @@ class Config:
         startup validation.
         """
         raw_devices = os.environ.get("BACNET_DEVICES", "")
-        devices = _parse_devices(raw_devices) if raw_devices else {}
+        devices = _parse_devices(raw_devices, os.environ.get("BACNET_LOCAL_ADDRESS", "")) if raw_devices else {}
         if devices:
             for key in ("BACNET_ADDRESS", "BACNET_DEVICE_ID", "BACNET_CLOCK_CONFIG_FILE"):
                 if os.environ.get(key):

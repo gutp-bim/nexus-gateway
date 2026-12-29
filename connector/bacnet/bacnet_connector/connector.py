@@ -28,6 +28,9 @@ _CLIENT_DEADLINE_MARGIN = 1.0
 # after asking it to stop, and the NATS connection still has to be drained.
 _STOP_GRACE = 5.0
 
+# Seconds before COV is requested again for points on which the client gave up.
+_COV_RETRY = 3600.0
+
 
 def describe_error(exc: BaseException) -> str:
     """Format an exception for a log line, naming its type.
@@ -104,6 +107,7 @@ class Connector:
         # connector is healthy while any Device does (or there are no points): one dead
         # Device must not get a connector restarted that serves the others.
         self._reachable: dict[int, bool] = {}
+        self._cov_due: dict[int, float] = {}  # monotonic time of the next COV attempt
         self._healthy = False
         # Rate-limit state for the non-numeric-value WARNING: (device, local_id) → last warn
         # monotonic timestamp.
@@ -131,12 +135,11 @@ class Connector:
                     self._cfg.connector_id, len(self._device_points))
         stop = stop_event if stop_event is not None else asyncio.Event()
         if self._cfg.clocks:
-            polls = [(self._poll_with_clocks, self._read_points)]
+            polls = [self._poll_with_clocks]
         else:
-            polls = [(functools.partial(self._poll_device, device), points)
-                     for device, points in self._device_points.items()]
+            polls = [functools.partial(self._poll_device, device) for device in self._device_points]
         self._healthy = not polls  # nothing to poll: the stack is up, so report healthy
-        loops = asyncio.gather(*(self._poll_loop(poll, points, stop) for poll, points in polls))
+        loops = asyncio.gather(*(self._poll_loop(poll, stop) for poll in polls))
         stopped = asyncio.create_task(stop.wait())
         try:
             if polls:
@@ -159,16 +162,9 @@ class Connector:
             await self._bacnet.close()
             logger.info("bacnet: connector %s stopped", self._cfg.connector_id)
 
-    async def _poll_loop(self, poll: Callable[[], Awaitable[None]], points: list[PointConfig],
-                         stop: asyncio.Event) -> None:
+    async def _poll_loop(self, poll: Callable[[], Awaitable[None]], stop: asyncio.Event) -> None:
         # Initial full poll so we have values immediately on startup.
         await poll()
-
-        # Subscribe to COV for every point — tasks are cancelled on shutdown.
-        # Skipped in poll-only mode: thousands of long-lived COV sessions can
-        # overwhelm a device, so large deployments rely on periodic polling alone.
-        if self._cfg.cov_enabled:
-            self._start_cov(points)
 
         # Periodic poll loop — keeps values fresh even when COV subscriptions lapse.
         # Uses stop.wait() with a timeout so shutdown is immediate.
@@ -189,6 +185,11 @@ class Connector:
         await asyncio.gather(*(self._poll_device(device) for device in self._device_points))
 
     def _start_cov(self, points: list[PointConfig]) -> None:
+        """Subscribe to COV for these points; the tasks are cancelled on shutdown.
+
+        Not used in poll-only mode: thousands of long-lived COV sessions can overwhelm
+        a device, so large deployments rely on periodic polling alone.
+        """
         self._cov_tasks = [t for t in self._cov_tasks if not t.done()]
         for pt in points:
             self._cov_tasks.append(asyncio.create_task(self._subscribe_cov(pt), name=f"cov-{pt.local_id}"))
@@ -238,16 +239,20 @@ class Connector:
 
         # A Device is reachable only if some configured point returned a value: the
         # client reports a timeout or device error as rows of None, not an exception.
+        first_poll = device not in self._reachable
         if self._reachable.get(device) != any_success:
             if any_success:
                 logger.info("bacnet: device %d is answering", device)
-                if self._cfg.cov_enabled and device in self._reachable:
-                    # Back after an outage, during which the client gives up on COV. This
-                    # does nothing for subscriptions that are still active.
-                    self._start_cov(self._device_points[device])
+                self._cov_due.pop(device, None)
             else:
                 logger.warning("bacnet: device %d returned no values", device)
         self._reachable[device] = any_success
+        # The client gives up on COV when it keeps failing, as it does in an outage. Ask
+        # again when the Device is back, and now and then in case no poll noticed it.
+        # Nothing happens to subscriptions that are still active.
+        if (any_success or first_poll) and self._cfg.cov_enabled and time.monotonic() >= self._cov_due.get(device, 0.0):
+            self._cov_due[device] = time.monotonic() + _COV_RETRY
+            self._start_cov(self._device_points[device])
         self._healthy = any(self._reachable.values())
 
     async def _read_clock(self, clock: ClockConfig) -> float | None:

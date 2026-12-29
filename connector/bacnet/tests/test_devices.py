@@ -174,12 +174,18 @@ async def test_cov_is_renewed_when_a_device_comes_back():
         async def subscribe_cov(self, *_args, **_kw):
             self.subscribed += 1
     net, stop = Flaky(), asyncio.Event()
-    running = asyncio.create_task(Connector(config({101: "a"}, cov_enabled=True), net, Recorder()).run(stop_event=stop))
+    conn = Connector(config({101: "a"}, cov_enabled=True), net, Recorder())
+    running = asyncio.create_task(conn.run(stop_event=stop))
+    net.up = True
     await until(lambda: net.subscribed == 1)
+    await asyncio.sleep(0.1)  # several more polls
+    assert net.subscribed == 1
+    net.up = False
+    await until(lambda: not conn.healthy())
     net.up = True
     await until(lambda: net.subscribed == 2)
-    await asyncio.sleep(0.1)  # several more polls
-    assert net.subscribed == 2
+    conn._cov_due[101] = 0.0  # the periodic retry
+    await until(lambda: net.subscribed == 3)
     stop.set()
     await running
 
@@ -187,13 +193,15 @@ async def test_cov_is_renewed_when_a_device_comes_back():
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("CONNECTOR_ID", "b")
-    for key in ("BACNET_ADDRESS", "BACNET_DEVICE_ID", "BACNET_POINTS", "BACNET_POINTS_FILE", "BACNET_CLOCK_CONFIG_FILE"):
+    for key in ("BACNET_ADDRESS", "BACNET_DEVICE_ID", "BACNET_POINTS", "BACNET_POINTS_FILE", "BACNET_CLOCK_CONFIG_FILE",
+                "BACNET_LOCAL_ADDRESS"):
         monkeypatch.delenv(key, raising=False)
     return monkeypatch.setenv
 
 
 def test_devices_from_env(env):
     env("BACNET_DEVICES", '{"101": "192.0.2.1", "102": "192.0.2.2:47809", "103": "7:0x0a"}')
+    env("BACNET_LOCAL_ADDRESS", "192.0.2.5/24")
     env("BACNET_POINTS", json.dumps([{"local_id": SHARED, "device_ref": d} for d in ("101", "102")]
                                     + [{"local_id": "x", "release_of": SHARED}]))
     cfg = Config.from_env()
@@ -211,7 +219,9 @@ def test_devices_from_env(env):
     ('{"1": "192.0.2.1", "2": "192.0.2.1:47808"}', "[]", {}, "same address"),
     ('{"1": "not an address"}', "[]", {}, "invalid address"),
     ('{"1": "*"}', "[]", {}, "invalid address"),
-    ('{"1": "no-such-host.invalid"}', "[]", {}, "invalid address"),
+    ('{"1": "localhost"}', "[]", {}, "invalid address"),
+    ('{"1": "192.0.2.999"}', "[]", {}, "invalid address"),
+    ('{"1": "7:0x0a"}', "[]", {}, "network mask"),
     ('{"1": 5}', "[]", {}, "invalid address"),
     ('{"1": "192.0.2.1"}', '[{"local_id": "x", "device_ref": "2"}]', {}, "not in BACNET_DEVICES"),
     ('{"1": "192.0.2.1"}', '[{"local_id": "x"}]', {}, "not in BACNET_DEVICES"),

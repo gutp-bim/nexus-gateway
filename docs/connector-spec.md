@@ -391,14 +391,14 @@ The gateway passes these through from the connector registration. Protocol-speci
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
 | `BACNET_DEVICE_ID` | — | BACnet device instance number. Must match the Point List: it is published as `device_ref` in every event. |
-| `BACNET_DEVICES` | _(empty)_ | Serves several Devices from one connector: a JSON object from Device instance to address, e.g. `{"1001":"192.0.2.10","1002":"192.0.2.11:47809","1003":"7:0x0a"}`. Replaces `BACNET_ADDRESS` and `BACNET_DEVICE_ID`. Every point then needs a `device_ref` that is one of these instances. Each Device is polled in its own loop, and `/health` is ok while at least one answers; the log names a Device that stops answering. |
+| `BACNET_DEVICES` | _(empty)_ | Serves several Devices from one connector: a JSON object from Device instance to address, e.g. `{"1001":"192.0.2.10","1002":"192.0.2.11:47809","1003":"7:0x0a"}`. Host names are not accepted. A Device behind a BACnet router (`network:station`) needs `BACNET_LOCAL_ADDRESS` with a network mask, on the port the router uses. Replaces `BACNET_ADDRESS` and `BACNET_DEVICE_ID`. Every point then needs a `device_ref` that is one of these instances. Each Device is polled in its own loop, and `/health` is ok while at least one answers; the log names a Device that stops answering. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
 | `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
 | `BACNET_RPM_CHUNK_SIZE` | `20` | Max points per ReadPropertyMultiple; each point reads `present-value` and `status-flags`. If a device refuses the combined request, the connector reads the two separately and tries again later. Polling in chunks keeps each response within the device's APDU; devices without segmentation otherwise reject large reads with `segmentation-not-supported`. Lower it for devices with a small max APDU. |
 | `BACNET_READ_TIMEOUT` | `5` | Per-read deadline in seconds. A slow/unresponsive device otherwise hangs the poll loop indefinitely; on timeout the chunk yields no values and polling continues. |
 | `BACNET_COV_ENABLED` | `true` | Open a per-point COV subscription in addition to polling. Set `false` (poll-only) for large point counts, where thousands of COV sessions can overwhelm a device. |
-| `BACNET_LOCAL_ADDRESS` | `0.0.0.0` | Local BACnet interface. |
+| `BACNET_LOCAL_ADDRESS` | `0.0.0.0` | Local BACnet interface, optionally with mask and port, e.g. `192.0.2.5/24:47808`. |
 | `BACNET_DEFAULT_WRITE_PRIORITY` | `8` | BACnet priority 1–16 used when `priority` is 0. |
 | `BACNET_WRITE_TIMEOUT` | `10` | Device write timeout in seconds. |
 
