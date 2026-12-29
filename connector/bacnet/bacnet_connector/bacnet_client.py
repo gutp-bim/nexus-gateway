@@ -11,7 +11,7 @@ from typing import Callable, Awaitable
 
 from bacpypes3.app import Application, DeviceObject, NetworkPortObject
 from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
-from bacpypes3.basetypes import ErrorType, PropertyIdentifier, StatusFlags
+from bacpypes3.basetypes import ErrorCode, ErrorType, PropertyIdentifier, StatusFlags
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import BitString, ObjectIdentifier, Null, Real
 
@@ -23,9 +23,10 @@ logger = logging.getLogger(__name__)
 _STATUS_FLAGS = str(PropertyIdentifier("statusFlags"))
 # Aborts bacpypes3 raises locally when the device never replied.
 _NO_ANSWER = (AbortReason.tsmTimeout, AbortReason.serverTimeout, AbortReason.noResponse)
-# How long a request form a device failed is avoided before it is tried again, so
-# that one transient refusal does not double the traffic for good.
-_STATUS_BACKOFF = 600.0
+# Seconds a request form is avoided after a device failed it, so that one transient
+# refusal does not double the traffic for good.
+_BACKOFF = 600.0
+_BACKOFF_LONGEST = 86400.0
 
 _COV_BACKOFF_INITIAL = 5.0   # seconds before first COV retry
 _COV_BACKOFF_CAP = 300.0     # maximum backoff (5 minutes)
@@ -55,13 +56,19 @@ def _to_scalar(raw: object) -> float | str | bool | None:
 def _status_text(raw: object) -> str | None:
     """Set flags as text, e.g. "fault;out-of-service".
 
-    None when no flag is set or the object has no status-flags (an ErrorType).
+    None when no flag is set or the object has no status-flags; STATUS_UNAVAILABLE
+    when they could not be read or decoded.
     """
-    if raw == STATUS_UNAVAILABLE or isinstance(raw, BaseException):
-        return STATUS_UNAVAILABLE
     if isinstance(raw, BitString):  # a plain one for object types bacpypes3 does not know
         return str(StatusFlags(list(raw)[:4])) or None
-    return None
+    if isinstance(raw, ErrorType) and raw.errorCode == ErrorCode.unknownProperty:
+        return None
+    return STATUS_UNAVAILABLE
+
+
+def _unanswered(exc: BaseException) -> bool:
+    """Whether the device never replied, as opposed to refusing the request."""
+    return isinstance(exc, asyncio.TimeoutError) or (isinstance(exc, AbortPDU) and exc.reason in _NO_ANSWER)
 
 
 class Bacpypes3Client(BACnetClient):
@@ -72,8 +79,8 @@ class Bacpypes3Client(BACnetClient):
         self._read_timeout = read_timeout
         # Map of (address, obj_id) -> (asyncio.Task, cancel_event) for active COV subs.
         self._cov_tasks: dict[tuple[str, str], asyncio.Task] = {}
-        # (request form, address) -> monotonic time until which it is not tried.
-        self._backoff_until: dict[tuple[str, str], float] = {}
+        # (request form, address, objects or None for all) -> (monotonic end, length).
+        self._backoffs: dict[tuple[str, str, tuple[str, ...] | None], tuple[float, float]] = {}
 
     @classmethod
     async def create(cls, local_address: str, read_timeout: float = 5.0) -> "Bacpypes3Client":
@@ -112,8 +119,8 @@ class Bacpypes3Client(BACnetClient):
         deadline = asyncio.get_running_loop().time() + self._read_timeout
         flagged = [obj_id for obj_id, prop_id in requests if prop_id == "presentValue"]
         try:
-            if flagged and not self._backing_off("combined", address):
-                values = await self._read_combined(address, requests, deadline)
+            if flagged and not self._backing_off("combined", address, flagged):
+                values = await self._read_combined(address, requests, flagged, deadline)
             else:
                 values = await self._read_apart(address, requests, flagged, deadline)
         except asyncio.TimeoutError:
@@ -135,7 +142,7 @@ class Bacpypes3Client(BACnetClient):
         return out
 
     async def _read_combined(
-        self, address: str, requests: list[tuple[str, str]], deadline: float,
+        self, address: str, requests: list[tuple[str, str]], flagged: list[str], deadline: float,
     ) -> dict[tuple[str, str], object]:
         """Values and status-flags in one request, falling back to separate ones.
 
@@ -143,51 +150,67 @@ class Bacpypes3Client(BACnetClient):
         the device's APDU before may not now.
         """
         try:
-            return await self._read(address, [
+            values = await self._read(address, [
                 (obj_id, [prop_id, "statusFlags"] if prop_id == "presentValue" else [prop_id])
                 for obj_id, prop_id in requests
             ], deadline)
+            self._form_works("combined", address, flagged)
+            return values
         except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
-            # A device may also drop an oversized response silently, so after a timeout
-            # the next cycle asks for less; no time is left to do so in this one.
-            self._back_off("combined", address)
+            unanswered = _unanswered(exc)
+            # A device may drop an oversized response silently. That costs this cycle's
+            # values, so the form is retried ever more rarely; a refusal costs nothing
+            # and concerns only this chunk.
+            self._back_off("combined", address, None if unanswered else flagged, _BACKOFF_LONGEST)
             logger.warning(
                 "bacnet: %s did not answer values and status-flags in one request (%s) — reading them "
-                "separately for %.0fs; a lower BACNET_RPM_CHUNK_SIZE may avoid this",
-                address, describe_error(exc), _STATUS_BACKOFF,
+                "separately for now; a lower BACNET_RPM_CHUNK_SIZE may avoid this", address, describe_error(exc),
             )
-            if isinstance(exc, asyncio.TimeoutError) or (isinstance(exc, AbortPDU) and exc.reason in _NO_ANSWER):
+            if unanswered:
                 raise
-        flagged = [obj_id for obj_id, prop_id in requests if prop_id == "presentValue"]
         return await self._read_apart(address, requests, flagged, deadline)
 
     async def _read_apart(
         self, address: str, requests: list[tuple[str, str]], flagged: list[str], deadline: float,
     ) -> dict[tuple[str, str], object]:
-        """Values first, then status-flags; a flags failure never costs the values."""
+        """Values first, then status-flags; a flags failure never costs the values.
+
+        Flags that could not be read stay absent, which reads as status-unavailable.
+        """
         values = await self._read(address, [(obj_id, [prop_id]) for obj_id, prop_id in requests], deadline)
-        if not flagged:
+        if not flagged or self._backing_off("status", address, flagged):
             return values
-        if not self._backing_off("status", address):
-            try:
-                values.update(await self._read(address, [(obj_id, ["statusFlags"]) for obj_id in flagged], deadline))
-                return values
-            except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
-                # Remembered, so an unanswered request does not cost every chunk a timeout.
-                self._back_off("status", address)
-                logger.warning(
-                    "bacnet: status-flags unavailable from %s (%s) — quality is Uncertain for %.0fs",
-                    address, describe_error(exc), _STATUS_BACKOFF,
-                )
-        for obj_id in flagged:
-            values[(str(ObjectIdentifier(obj_id)), _STATUS_FLAGS)] = STATUS_UNAVAILABLE
+        time_left = deadline - asyncio.get_running_loop().time()
+        try:
+            values.update(await self._read(address, [(obj_id, ["statusFlags"]) for obj_id in flagged], deadline))
+        except (asyncio.TimeoutError, ErrorRejectAbortNack) as exc:
+            logger.warning("bacnet: status-flags unavailable from %s (%s) — quality is Uncertain",
+                           address, describe_error(exc))
+            if not _unanswered(exc):
+                self._back_off("status", address, flagged)
+            elif time_left >= self._read_timeout / 2:
+                # Remembered for the device, or every chunk would wait for a timeout.
+                # With less time than that, the slow values read is to blame instead.
+                self._back_off("status", address, None)
         return values
 
-    def _back_off(self, what: str, address: str) -> None:
-        self._backoff_until[(what, address)] = time.monotonic() + _STATUS_BACKOFF
+    def _back_off(self, form: str, address: str, objects: list[str] | None, longest: float = _BACKOFF) -> None:
+        """Avoid a request form for these objects, or for the whole address (None).
 
-    def _backing_off(self, what: str, address: str) -> bool:
-        return time.monotonic() < self._backoff_until.get((what, address), 0.0)
+        Doubles up to ``longest`` while the form keeps failing.
+        """
+        key = (form, address, tuple(objects) if objects is not None else None)
+        _, last = self._backoffs.get(key, (0.0, _BACKOFF / 2))
+        delay = min(last * 2, longest)
+        self._backoffs[key] = (time.monotonic() + delay, delay)
+
+    def _backing_off(self, form: str, address: str, objects: list[str]) -> bool:
+        now = time.monotonic()
+        return any(now < self._backoffs.get((form, address, key), (0.0, 0.0))[0] for key in (None, tuple(objects)))
+
+    def _form_works(self, form: str, address: str, objects: list[str]) -> None:
+        for key in (None, tuple(objects)):
+            self._backoffs.pop((form, address, key), None)
 
     async def _read(
         self, address: str, specs: list[tuple[str, list[str]]], deadline: float,
@@ -247,28 +270,31 @@ class Bacpypes3Client(BACnetClient):
                 async with self._app.change_of_value(addr, oid, lifetime=lifetime) as cov:
                     consecutive_failures = 0
                     backoff = _COV_BACKOFF_INITIAL
-                    value, status = None, None
+                    # Properties of the notification being read. Its present-value and
+                    # status-flags belong together, and it is queued whole: it ends
+                    # when the queue runs dry or a property repeats.
+                    current: dict[str, object] = {}
+
+                    async def flush(missing_flags: str = "") -> None:
+                        value = _to_scalar(current.get("present-value"))
+                        status = (_status_text(current[_STATUS_FLAGS]) if _STATUS_FLAGS in current
+                                  else missing_flags)
+                        current.clear()
+                        if value is not None:
+                            await callback(obj_id, value, status or "")
+
                     while True:
-                        # get_value() decodes the next PropertyValue from the queue. A
-                        # notification lists present-value, then status-flags, and is
-                        # queued whole: hold the value until its flags are read.
                         try:
+                            # get_value() decodes the next PropertyValue from the queue.
                             prop_id, prop_value = await cov.get_value()
                         except Exception:
-                            if value is not None:  # its flags could not be decoded
-                                await callback(obj_id, value, STATUS_UNAVAILABLE)
+                            await flush(missing_flags=STATUS_UNAVAILABLE)
                             raise
-                        prop = str(prop_id)
-                        if prop == "present-value":
-                            if value is not None:  # the previous one came without flags
-                                await callback(obj_id, value, status or "")
-                                status = None
-                            value = _to_scalar(prop_value)
-                        elif prop == _STATUS_FLAGS:
-                            status = _status_text(prop_value)
-                        if value is not None and (prop == _STATUS_FLAGS or cov.queue.empty()):
-                            await callback(obj_id, value, status or "")
-                            value, status = None, None
+                        if str(prop_id) in current:
+                            await flush()
+                        current[str(prop_id)] = prop_value
+                        if cov.queue.empty():
+                            await flush()
             except asyncio.CancelledError:
                 return
             except (Exception, ErrorRejectAbortNack) as exc:

@@ -177,15 +177,16 @@ class Connector:
         any_success = False
         for start in range(0, len(requests), chunk_size):
             chunk = requests[start:start + chunk_size]
+            # Stamp once per chunk, before the request: the client may spend more time on
+            # status-flags after the values arrive, and an old value must not look newer
+            # than a COV update received meanwhile.
+            observed_at = utc_now_rfc3339()
             try:
                 results = await self._bacnet.read_property_multiple(
                     self._cfg.bacnet_address,
                     self._cfg.bacnet_device_id,
                     chunk,
                 )
-                # Stamp the acquisition instant once per chunk, as the clocked
-                # path does, rather than each publish's later wall-clock time.
-                observed_at = utc_now_rfc3339()
             except Exception as exc:
                 logger.warning(
                     "bacnet: poll chunk [%d:%d] failed: %s",
@@ -268,14 +269,14 @@ class Connector:
         for start in range(0, len(self._read_points), self._cfg.rpm_chunk_size):
             points = self._read_points[start:start + self._cfg.rpm_chunk_size]
             chunk_ids = {p.local_id for p in points}
+            # Before the request, as in the unclocked path. Sub-second precision matters:
+            # rounding down could put it before the start of a fractional-second poll.
+            observed_at = utc_now_rfc3339()
             try:
                 rows = await asyncio.wait_for(self._bacnet.read_property_multiple(
                     self._cfg.bacnet_address, self._cfg.bacnet_device_id,
                     [(p.local_id, "presentValue") for p in points],
                 ), timeout=self._cfg.read_timeout + _CLIENT_DEADLINE_MARGIN)
-                # Preserve the acquisition instant: rounding down to seconds can
-                # put this timestamp before the start of a fractional-second poll.
-                observed_at = utc_now_rfc3339()
                 for obj_id, value, status in rows:
                     if obj_id not in chunk_ids:
                         continue

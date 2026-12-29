@@ -393,7 +393,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 | `BACNET_DEVICE_ID` | — | BACnet device instance number. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
-| `BACNET_RPM_CHUNK_SIZE` | `20` | Max points per ReadPropertyMultiple; each point reads `present-value` and `status-flags`. If a device refuses the combined request, the connector reads the two separately for 10 minutes before trying again. Polling in chunks keeps each response within the device's APDU; devices without segmentation otherwise reject large reads with `segmentation-not-supported`. Lower it for devices with a small max APDU. |
+| `BACNET_RPM_CHUNK_SIZE` | `20` | Max points per ReadPropertyMultiple; each point reads `present-value` and `status-flags`. If a device refuses the combined request, the connector reads the two separately and tries again later. Polling in chunks keeps each response within the device's APDU; devices without segmentation otherwise reject large reads with `segmentation-not-supported`. Lower it for devices with a small max APDU. |
 | `BACNET_READ_TIMEOUT` | `5` | Per-read deadline in seconds. A slow/unresponsive device otherwise hangs the poll loop indefinitely; on timeout the chunk yields no values and polling continues. |
 | `BACNET_COV_ENABLED` | `true` | Open a per-point COV subscription in addition to polling. Set `false` (poll-only) for large point counts, where thousands of COV sessions can overwhelm a device. |
 | `BACNET_LOCAL_ADDRESS` | `0.0.0.0` | Local BACnet interface. |

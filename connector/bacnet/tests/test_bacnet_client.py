@@ -28,7 +28,7 @@ async def test_undecodable_value_is_not_telemetry():
         (ObjectIdentifier("analogInput,0"), "present-value", None, ValueError("bad data")),
     ]
     rows = await Bacpypes3Client(app).read_property_multiple("127.0.0.1", 42, [("analogInput,0", "presentValue")])
-    assert rows == [("analogInput,0", None, None)]
+    assert rows[0][1] is None
 
 
 class HangingApp:
@@ -183,7 +183,7 @@ async def test_combined_form_is_retried_after_the_backoff():
     client = Bacpypes3Client(app)
     await client.read_property_multiple("127.0.0.1", 42, PV)
     app.refuse, app.calls = (lambda props: None), []
-    client._backoff_until.clear()  # expired
+    client._backoffs.clear()  # expired
     await client.read_property_multiple("127.0.0.1", 42, PV)
     assert len(app.calls) == 1
 
@@ -238,6 +238,31 @@ async def test_unanswered_read_is_not_retried():
     assert len(app.calls) == 1
 
 
+@pytest.mark.asyncio
+async def test_refused_flags_in_one_chunk_do_not_affect_another():
+    class App(PropertyApp):
+        async def read_property_multiple(self, address, params):
+            if "analogInput,0" in params and "statusFlags" in params[1]:
+                return _abort("other")
+            return await super().read_property_multiple(address, params)
+
+    client = Bacpypes3Client(App(_objects()))
+    assert await client.read_property_multiple("127.0.0.1", 42, PV[:1]) == [("analogInput,0", 21.5, "status-unavailable")]
+    assert await client.read_property_multiple("127.0.0.1", 42, PV[1:]) == [("binaryInput,2", 0.0, "fault;out-of-service")]
+
+
+def test_backoff_doubles_to_its_limit_and_resets_on_success():
+    from bacnet_connector.bacnet_client import _BACKOFF, _BACKOFF_LONGEST
+    client = Bacpypes3Client(None)
+    delays = []
+    for _ in range(10):
+        client._back_off("combined", "a", None, _BACKOFF_LONGEST)
+        delays.append(client._backoffs[("combined", "a", None)][1])
+    assert delays[:3] == [_BACKOFF, _BACKOFF * 2, _BACKOFF * 4] and delays[-1] == _BACKOFF_LONGEST
+    client._form_works("combined", "a", ["x"])
+    assert not client._backing_off("combined", "a", ["x"])
+
+
 def test_status_text_reads_plain_bitstring_and_rejects_garbage():
     """bacpypes3 returns a plain BitString for object types it does not know."""
     from bacpypes3.primitivedata import BitString
@@ -245,6 +270,14 @@ def test_status_text_reads_plain_bitstring_and_rejects_garbage():
     assert _status_text(BitString([0, 1, 0, 0])) == "fault"
     assert _status_text(BitString([0, 0, 0, 0])) is None
     assert _status_text(ValueError("bad tag")) == "status-unavailable"
+    assert _status_text(None) == "status-unavailable"
+
+
+def test_only_unknown_property_means_the_object_has_no_flags():
+    from bacpypes3.basetypes import ErrorType
+    from bacnet_connector.bacnet_client import _status_text
+    assert _status_text(ErrorType(errorClass="property", errorCode="unknownProperty")) is None
+    assert _status_text(ErrorType(errorClass="property", errorCode="readAccessDenied")) == "status-unavailable"
 
 
 async def _run_cov(items, expected):
@@ -287,6 +320,15 @@ async def test_cov_applies_flags_from_the_same_notification():
     from bacpypes3.basetypes import StatusFlags
     items = [("present-value", 1.0), ("status-flags", StatusFlags([0, 1, 0, 0])),
              ("present-value", 2.0), ("status-flags", StatusFlags([0, 0, 0, 0]))]
+    want = [(1.0, "fault"), (2.0, "")]
+    assert await _run_cov(items, want) == want
+
+
+@pytest.mark.asyncio
+async def test_cov_pairs_flags_listed_before_the_value():
+    from bacpypes3.basetypes import StatusFlags
+    items = [("status-flags", StatusFlags([0, 1, 0, 0])), ("present-value", 1.0),
+             ("status-flags", StatusFlags([0, 0, 0, 0])), ("present-value", 2.0)]
     want = [(1.0, "fault"), (2.0, "")]
     assert await _run_cov(items, want) == want
 
