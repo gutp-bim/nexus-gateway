@@ -239,6 +239,26 @@ async def test_unanswered_read_is_not_retried():
 
 
 @pytest.mark.asyncio
+async def test_missing_router_is_not_taken_for_a_refusal(monkeypatch):
+    """What bacpypes3 itself reports when no router leads to the device's network."""
+    from bacpypes3.app import Application
+    monkeypatch.setattr("bacpypes3.netservice.WHO_IS_ROUTER_TO_NETWORK_TIMEOUT", 0.1)
+    client = await Bacpypes3Client.create("127.0.0.1/8:47933")
+    calls, read = [], Application.read_property_multiple
+
+    async def counted(*args):
+        calls.append(args)
+        return await read(client._app, *args)
+    client._app.read_property_multiple = counted
+    try:
+        assert await client.read_property_multiple("7:0x0a", 42, PV) == [(o, None, None) for o, _ in PV]
+        assert len(calls) == 1
+        assert not client._backoffs
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_refused_flags_in_one_chunk_do_not_affect_another():
     class App(PropertyApp):
         async def read_property_multiple(self, address, params):
