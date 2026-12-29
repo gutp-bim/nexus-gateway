@@ -6,6 +6,9 @@ nats-data/
 # Store-and-Forward SQLite DB + runtime point-list (created by the gateway/container)
 /data/
 /secrets/
+# Compose reads secrets from here (e.g. KEYCLOAK_SECRET)
+.env*
+!.env.example
 connector/bacnet/.venv/
 connector/bacnet/**/__pycache__/
 connector/bacnet/**/*.pyc
