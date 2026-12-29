@@ -38,8 +38,9 @@ func SameAddress(a, b Entry) bool {
 }
 
 type claim struct {
-	device  int
-	pointID string
+	device    int
+	pointID   string
+	contested bool
 }
 
 // addressIndex maps key(connector_id, local_id) to the points with that address.
@@ -51,7 +52,7 @@ func indexAddresses(entries []Entry) addressIndex {
 		if e.ReleaseOf != "" {
 			continue
 		}
-		k, c := key(e.ConnectorID, e.LocalID), claim{e.device(), e.PointID}
+		k, c := key(e.ConnectorID, e.LocalID), claim{e.device(), e.PointID, e.Contested}
 		if !slices.Contains(idx[k], c) {
 			idx[k] = append(idx[k], c)
 		}
@@ -77,6 +78,9 @@ func (idx addressIndex) resolve(connectorID, localID, deviceRef string) (string,
 		return "", false
 	}
 	for _, c := range match {
+		if device == anyDevice && c.device != anyDevice && c.contested {
+			continue
+		}
 		if device == anyDevice || c.device == anyDevice || c.device == device {
 			return c.pointID, true
 		}

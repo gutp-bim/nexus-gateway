@@ -544,8 +544,8 @@ def test_virtual_point_marker_loaded_from_env(monkeypatch, key):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("configured,published", [("ahu-01", "42"), ("", "42"), ("1001", "1001")])
-async def test_events_name_the_device_that_was_read(configured, published):
+@pytest.mark.parametrize("configured", ["ahu-01", "", "42", "1001"])
+async def test_events_name_the_device_that_was_read(configured):
     """The gateway needs the Device instance to tell equal object ids apart (ADR-0012)."""
     js = MockJetStream()
     cfg = make_config([PointConfig(local_id="analogInput,0", device_ref=configured)])
@@ -553,4 +553,4 @@ async def test_events_name_the_device_that_was_read(configured, published):
     stop = asyncio.Event()
     stop.set()
     await Connector(cfg, MockBACnetClient(poll_results=[("analogInput,0", 1.0, None)]), js).run(stop_event=stop)
-    assert json.loads(js.published[0][1])["device_ref"] == published
+    assert json.loads(js.published[0][1])["device_ref"] == "42"

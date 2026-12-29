@@ -85,6 +85,7 @@ func SplitAmbiguous(entries, current []Entry) ([]Entry, *AmbiguousError) {
 			if e.device() == anyDevice {
 				e.DeviceRef = old.DeviceRef // a Device that went missing must not widen the address
 			}
+			e.Contested = true
 			unique = append(unique, e)
 		}
 		if !reported[k] {

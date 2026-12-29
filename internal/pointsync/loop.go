@@ -178,9 +178,10 @@ func applyDiff(current []pointlist.Entry, r *provisioning.FetchResult) []pointli
 		// that conflict must surface, not silently remove the other point.
 		if e.ReleaseOf == "" && e.LocalID != "" && !known[e.PointID] {
 			var renamed []string
-			for id, old := range byID {
-				if known[id] && old.ReleaseOf == "" && pointlist.SameAddress(old, e) {
-					renamed = append(renamed, id)
+			for _, old := range current { // not byID, which already has this diff's moves
+				now, ok := byID[old.PointID]
+				if ok && old.ReleaseOf == "" && pointlist.SameAddress(old, e) && pointlist.SameAddress(now, e) {
+					renamed = append(renamed, old.PointID)
 				}
 			}
 			if len(renamed) == 1 { // several: the entry names no Device, so it is a conflict

@@ -14,7 +14,6 @@ from typing import Any, Callable, Awaitable
 import nats
 from nats.js import JetStreamContext
 
-from bacnet_connector.command import device_instance
 from bacnet_connector.config import Config, PointConfig, ClockConfig
 from bacnet_connector.event import make_event, bacnet_quality, utc_now_rfc3339
 
@@ -360,10 +359,9 @@ class Connector:
         data = make_event(
             connector_id=self._cfg.connector_id,
             local_id=pt.local_id,
-            # The gateway tells Devices apart by instance, so a free-text reference is
-            # replaced by the Device that was read (ADR-0012).
-            device_ref=pt.device_ref if device_instance(pt.device_ref) is not None
-            else str(self._cfg.bacnet_device_id),
+            # Always the Device that was read, whatever the configured reference says:
+            # the gateway tells Devices apart by it (ADR-0012).
+            device_ref=str(self._cfg.bacnet_device_id),
             value=value,
             unit=pt.unit,
             quality=quality,

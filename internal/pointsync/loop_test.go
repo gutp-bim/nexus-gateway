@@ -409,8 +409,9 @@ func TestLoop_DiffMovesExistingPoints(t *testing.T) {
 		ambiguous int64
 		points    int
 	}{
-		"onto an occupied address": {[]pointlist.Entry{entry("l1", "p2")}, "p1", 1, 1},
-		"swap":                     {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1")}, "p2", 0, 2},
+		"onto an occupied address":                     {[]pointlist.Entry{entry("l1", "p2")}, "p1", 1, 1},
+		"onto a freed address shared with a new point": {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1"), entry("l2", "p9")}, "p2", 1, 1},
+		"swap": {[]pointlist.Entry{entry("l1", "p2"), entry("l2", "p1")}, "p2", 0, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &twoStageMock{initialEntries: []pointlist.Entry{entry("l1", "p1"), entry("l2", "p2")}, initialETag: "v1",
