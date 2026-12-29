@@ -132,7 +132,7 @@ bacnet:<provisioning-connector-id>.`)
 	// will actually use: point-sync-interval is always used, but the dev-sim and
 	// catalog-poll intervals are inert unless their feature is enabled, so
 	// rejecting them then would regress previously-harmless input.
-	if *cosignKey != "" && *cosignGitHubRepo != "" {
+	if (*catalogURL != "" || *catalogFile != "") && *cosignKey != "" && *cosignGitHubRepo != "" {
 		slog.Error("--cosign-github-repository only works with keyless verification; it cannot be combined with --cosign-key")
 		os.Exit(1)
 	}

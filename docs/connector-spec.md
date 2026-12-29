@@ -617,7 +617,7 @@ By default, only images from `ghcr.io` are allowed. The gateway operator sets `C
 
 A gateway with cosign settings verifies every image it installs or updates from the catalog, and never uses a locally built one. The dev-only ad-hoc upgrade (`--allow-adhoc-upgrade`) is not verified. The settings are:
 
-- **Keyed**: set `COSIGN_KEY_FILE` on the gateway. The image signature must match the public key.
+- **Keyed**: set `COSIGN_KEY_FILE` on the gateway. The image signature must match the public key. The keyless settings below have no effect with a key; `COSIGN_GITHUB_REPOSITORY` together with a key is refused at startup.
 - **Keyless (Sigstore)**: set `COSIGN_IDENTITY` and `COSIGN_OIDC_ISSUER`. The certificate chain is verified against the Sigstore transparency log. For images published by this repository's workflow, the issuer is `https://token.actions.githubusercontent.com` and the identity is expected to be the reusable workflow, `https://github.com/gutp-bim/nexus-gateway/.github/workflows/connector-publish.yml@refs/heads/master`. That identity names the workflow, not the repository that called it, and anyone can call a reusable workflow in a public repository. So also set `COSIGN_GITHUB_REPOSITORY` to the calling repository, `gutp-bim/nexus-gateway`; if it is unset, the caller is not checked. All images must then come from that one repository, and every branch of it is trusted: the check does not cover the branch that made the call. As a second layer, restrict `CATALOG_ALLOWLIST` to `ghcr.io/gutp-bim/nexus-gateway`.
 - **Neither set**: connectors with `signature_required: true` are refused; others run unverified (development only).
 
