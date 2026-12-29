@@ -4,9 +4,11 @@
 package pointlist
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync/atomic"
 	"unsafe"
 )
@@ -77,9 +79,15 @@ func (r *SyncedResolver) Snapshot() []Entry {
 	return out
 }
 
+// persisted is the snapshot file. Before ADR-0012 the file was the bare entry array.
+type persisted struct {
+	Version int     `json:"version"`
+	Entries []Entry `json:"entries"`
+}
+
 // Persist writes the current snapshot to path as JSON.
 func (r *SyncedResolver) Persist(path string) error {
-	data, err := json.MarshalIndent(r.Snapshot(), "", "  ")
+	data, err := json.MarshalIndent(persisted{Version: 2, Entries: r.Snapshot()}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -96,11 +104,22 @@ func (r *SyncedResolver) Load(path string) error {
 	if err != nil {
 		return err
 	}
-	var entries []Entry
-	if err := json.Unmarshal(data, &entries); err != nil {
+	var p persisted
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		if err := json.Unmarshal(data, &p.Entries); err != nil {
+			return err
+		}
+		// In the old format a BACnet device_ref could be an equipment id, which must
+		// not be read as a Device instance. Unknown is safe until the next sync.
+		for i := range p.Entries {
+			if strings.EqualFold(p.Entries[i].Protocol, protocolBACnet) {
+				p.Entries[i].DeviceRef = ""
+			}
+		}
+	} else if err := json.Unmarshal(data, &p); err != nil {
 		return err
 	}
-	r.Update(entries)
+	r.Update(p.Entries)
 	return nil
 }
 

@@ -30,10 +30,11 @@ func (e Entry) device() int {
 	return deviceInstance(e.DeviceRef)
 }
 
-// NativeKey identifies the native address of an entry, including its BACnet Device
-// when known (ADR-0012).
-func (e Entry) NativeKey() string {
-	return key(e.ConnectorID, e.LocalID) + "\x00" + strconv.Itoa(e.device())
+// SameAddress reports whether two entries cannot be told apart by native address: a
+// Device that is not known on both sides could be the same one (ADR-0012).
+func SameAddress(a, b Entry) bool {
+	return a.ConnectorID == b.ConnectorID && a.LocalID == b.LocalID &&
+		(a.device() == b.device() || a.device() == anyDevice || b.device() == anyDevice)
 }
 
 type claim struct {

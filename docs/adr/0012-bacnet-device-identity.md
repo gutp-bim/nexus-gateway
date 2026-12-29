@@ -10,13 +10,13 @@ An object identifier such as `analogValue,1` is unique only within one BACnet De
 
 **2. `device_ref` carries the Device instance for BACnet.** Both Point List routes fill it from the BACnet source: `native.deviceId` over HTTP, the `device_id_bacnet` column in CSV. The SBCO `device_id` is an equipment name and is no longer used for BACnet rows. For other protocols `device_ref` stays opaque and is not part of the key, since their `local_id` is already unique per connector.
 
-**3. A `device_ref` that is not a Device instance says nothing about the Device.** Existing connectors send a free-text or empty `device_ref`, and so do retained events and persisted Point Lists. When the event or the Point List entry lacks an instance, the address resolves only if exactly one point has it. Two instances that are both known and differ never match, even if only one point has the address.
+**3. A `device_ref` that is not a Device instance says nothing about the Device.** Connectors up to this change send a free-text or empty `device_ref`, so retained events and persisted Point Lists have them. When the event or the Point List entry lacks an instance, the address resolves only if exactly one point has it. Two instances that are both known and differ never match, even if only one point has the address.
 
-**4. Duplicates are judged on the same key.** Points on different known Devices may share a `local_id`. A point without an instance that shares its `local_id` with another point is ambiguous, and so is every point it collides with (handling as in ADR-0003).
+**4. Duplicates are judged on the same key.** Points on different known Devices may share a `local_id`. A point without an instance conflicts with any other point that has its `local_id`. A conflict holds back every point with that `local_id`, on any Device, except those already working (ADR-0003): an event without an instance could otherwise resolve to the one that remained.
 
 **5. The gateway side owns a static table from Device instance to BACnet address**, in the connector's configuration. Who-Is/I-Am results may suggest entries but are never the source of truth, in line with ADR-0003. Moving the table to Building OS later is not ruled out.
 
-**6. The connector never sends a command to a Device other than the one named.** A command whose `device_ref` is an instance the connector does not serve is refused.
+**6. The BACnet connector names the Device it read, and only writes to the Device a command names.** A `device_ref` that is not an instance is published as `BACNET_DEVICE_ID`. A command whose `device_ref` is an instance the connector does not serve is refused.
 
 ## Alternatives considered
 
@@ -26,7 +26,6 @@ An object identifier such as `analogValue,1` is unique only within one BACnet De
 
 ## Consequences
 
-- No migration: persisted Point Lists and retained events resolve by rule 3 until the next sync.
-- A connector configured with a numeric `device_ref` that differs from the Point List now has its telemetry dropped as unresolved, and a command for another Device is refused. Both used to be accepted silently.
-- To serve two Devices that share an address, the connector must send the Device instance as `device_ref`.
+- No migration step: retained events resolve by rule 3. The persisted Point List file gains a version; an older file is read without its BACnet `device_ref`, which could be an equipment id.
+- `BACNET_DEVICE_ID`, which nothing checked before, must now be right. A connector whose Device instance differs from the Point List has its telemetry dropped as unresolved, and a command for another Device is refused. Both used to be accepted silently.
 - The simulation clock path (`BACNET_CLOCK_CONFIG_FILE`) stays limited to one Device.

@@ -295,9 +295,10 @@ func TestLoop_RevalidatesOnPush(t *testing.T) {
 // ── helpers ─────────────────────────────────────────────────────────────────
 
 // twoStageMock simulates the real #224 poll sequence:
-//   call 1 (knownETag=""): full initial list
-//   call 2 (knownETag=initialETag): diff result
-//   call 3+: nil (304 — unchanged)
+//
+//	call 1 (knownETag=""): full initial list
+//	call 2 (knownETag=initialETag): diff result
+//	call 3+: nil (304 — unchanged)
 type twoStageMock struct {
 	initialEntries []pointlist.Entry
 	initialETag    string
@@ -433,18 +434,28 @@ func TestLoop_DiffKeepsPointsOfOtherDevices(t *testing.T) {
 	on := func(device, point string) pointlist.Entry {
 		return pointlist.Entry{ConnectorID: "b1", Protocol: "bacnet", LocalID: "analogValue,1", PointID: point, DeviceRef: device}
 	}
-	m := &twoStageMock{initialEntries: []pointlist.Entry{on("101", "p1"), on("102", "p2")}, initialETag: "v1",
-		diffResult: &provisioning.FetchResult{ETag: "v2", Changed: []pointlist.Entry{on("102", "p2-renamed")}}}
-	resolver := pointlist.NewSynced(nil)
-	revalidate := make(chan struct{})
-	loop := pointsync.New(m, resolver, pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
-	go loop.Run(t.Context())
-	<-loop.Ready()
-	revalidate <- struct{}{}
-	require.Eventually(t, func() bool { return loop.AppliedRevision() == "v2" }, 2*time.Second, time.Millisecond)
-	for device, want := range map[string]string{"101": "p1", "102": "p2-renamed"} {
-		pid, _ := resolver.Resolve("b1", "analogValue,1", device)
-		assert.Equal(t, want, pid)
+	for name, tc := range map[string]struct {
+		initial []pointlist.Entry
+		want    map[string]string
+	}{
+		"both known":       {[]pointlist.Entry{on("101", "p1"), on("102", "p2")}, map[string]string{"101": "p1", "102": "p2-renamed"}},
+		"device filled in": {[]pointlist.Entry{on("", "p2")}, map[string]string{"102": "p2-renamed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &twoStageMock{initialEntries: tc.initial, initialETag: "v1",
+				diffResult: &provisioning.FetchResult{ETag: "v2", Changed: []pointlist.Entry{on("102", "p2-renamed")}}}
+			resolver := pointlist.NewSynced(nil)
+			revalidate := make(chan struct{})
+			loop := pointsync.New(m, resolver, pointsync.Config{Interval: time.Hour}).WithRevalidate(revalidate)
+			go loop.Run(t.Context())
+			<-loop.Ready()
+			revalidate <- struct{}{}
+			require.Eventually(t, func() bool { return loop.AppliedRevision() == "v2" }, 2*time.Second, time.Millisecond)
+			for device, want := range tc.want {
+				pid, _ := resolver.Resolve("b1", "analogValue,1", device)
+				assert.Equal(t, want, pid)
+			}
+			assert.Len(t, resolver.Snapshot(), len(tc.initial))
+		})
 	}
-	assert.Len(t, resolver.Snapshot(), 2)
 }

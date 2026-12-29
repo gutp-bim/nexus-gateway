@@ -41,8 +41,8 @@ func TestSplitAmbiguous(t *testing.T) {
 func TestSplitAmbiguous_KeepsTheCurrentOwner(t *testing.T) {
 	a1 := pointlist.Entry{ConnectorID: "b1", LocalID: "a", PointID: "p1", Unit: "new"}
 	a2 := pointlist.Entry{ConnectorID: "b1", LocalID: "a", PointID: "p2"}
-	owned := func(id string) pointlist.Resolver {
-		return pointlist.NewFixture([]pointlist.Entry{{ConnectorID: "b1", LocalID: "a", PointID: id}})
+	owned := func(id string) []pointlist.Entry {
+		return []pointlist.Entry{{ConnectorID: "b1", LocalID: "a", PointID: id}}
 	}
 	unique, ambiguous := pointlist.SplitAmbiguous([]pointlist.Entry{a1, a2}, owned("p1"))
 	require.NotNil(t, ambiguous)
@@ -68,7 +68,7 @@ func TestSplitAmbiguous_Devices(t *testing.T) {
 		held    [][]string
 	}{
 		"different devices":              {[]pointlist.Entry{bacnet("101", "p1"), bacnet("102", "p2")}, nil},
-		"only the shared device":         {[]pointlist.Entry{bacnet("101", "p1"), bacnet("101", "p2"), bacnet("102", "p3")}, [][]string{{"p1", "p2"}}},
+		"a conflict holds all":           {[]pointlist.Entry{bacnet("101", "p1"), bacnet("101", "p2"), bacnet("102", "p3")}, [][]string{{"p1", "p2", "p3"}}},
 		"unknown device":                 {[]pointlist.Entry{bacnet("101", "p1"), bacnet("ahu-01", "p2")}, [][]string{{"p1", "p2"}}},
 		"device_ref of another protocol": {[]pointlist.Entry{mqtt("101", "p1"), mqtt("102", "p2")}, [][]string{{"p1", "p2"}}},
 	} {
@@ -111,4 +111,12 @@ func TestResolve_Devices(t *testing.T) {
 			}
 		})
 	}
+}
+
+// One sync loses p1's Device: both working points stay, on their known Devices.
+func TestSplitAmbiguous_LostDeviceKeepsWorkingPoints(t *testing.T) {
+	current := []pointlist.Entry{bacnet("101", "p1"), bacnet("102", "p2")}
+	unique, ambiguous := pointlist.SplitAmbiguous([]pointlist.Entry{bacnet("", "p1"), bacnet("102", "p2"), bacnet("103", "p3")}, current)
+	require.NotNil(t, ambiguous)
+	assert.Equal(t, current, unique)
 }

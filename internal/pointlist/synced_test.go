@@ -167,3 +167,24 @@ func TestReleaseSnapshotPersistenceAndForwardExclusion(t *testing.T) {
 	_, _, ok = r.ResolveControl("release")
 	assert.False(t, ok)
 }
+
+// Files written before ADR-0012 are a bare array whose BACnet device_ref may be an
+// equipment id that merely looks like a Device instance.
+func TestSynced_LoadsOldSnapshotWithoutTrustingDeviceRef(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pl.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[
+		{"connector_id":"b","protocol":"bacnet","local_id":"analogValue,1","point_id":"p1","device_ref":"7"},
+		{"connector_id":"m","protocol":"mqtt","local_id":"a/b","point_id":"p2","device_ref":"7"}]`), 0o600))
+	r := pointlist.NewSynced(nil)
+	require.NoError(t, r.Load(path))
+	pid, _ := r.Resolve("b", "analogValue,1", "1001")
+	assert.Equal(t, "p1", pid)
+	e, _ := r.ResolveReverse("p2")
+	assert.Equal(t, "7", e.DeviceRef)
+
+	r.Update([]pointlist.Entry{bacnet("101", "p1")})
+	require.NoError(t, r.Persist(path))
+	reloaded := pointlist.NewSynced(nil)
+	require.NoError(t, reloaded.Load(path))
+	assert.Equal(t, r.Snapshot(), reloaded.Snapshot())
+}

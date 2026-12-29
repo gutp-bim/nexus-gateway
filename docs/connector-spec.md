@@ -160,7 +160,7 @@ The core fields are required; `attributes` is optional. Published as UTF-8 JSON,
 | `protocol` | string | Protocol name. Must match the subject prefix (`evt.<protocol>.*`). |
 | `connector_id` | string | Value of `CONNECTOR_ID` env var. Must match the subject suffix. |
 | `local_id` | string | Native protocol address of the data point. **Never** a canonical `point_id`. |
-| `device_ref` | string | Device identifier, opaque except for BACnet: there, a Device instance number tells apart Devices that reuse the same `local_id` (ADR-0012). |
+| `device_ref` | string | Device identifier, opaque except for BACnet: there, a Device instance number tells apart Devices that reuse the same `local_id`, and the connector fills it in from `BACNET_DEVICE_ID` when the configured one is not a number (ADR-0012). |
 | `value` | number | Numeric present-value. Non-numeric values are not supported in v1. |
 | `unit` | string | Engineering unit string (e.g. `"degC"`, `"Pa"`, `""`). May be empty. |
 | `quality` | string | One of `"Good"`, `"Bad"`, `"Uncertain"`. |
@@ -390,7 +390,7 @@ The gateway passes these through from the connector registration. Protocol-speci
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `BACNET_ADDRESS` | — | BACnet device IP address or CIDR (`host/24`). |
-| `BACNET_DEVICE_ID` | — | BACnet device instance number. |
+| `BACNET_DEVICE_ID` | — | BACnet device instance number. Must match the Point List: it is published as `device_ref` for points without a numeric one. |
 | `BACNET_POINTS` | `[]` | JSON array of point configs (see §6.1). Linux limits one environment variable to 128 KiB, about 1,900 points. |
 | `BACNET_POINTS_FILE` | _(empty)_ | Path to a JSON file containing the same array as `BACNET_POINTS`; recommended for large point lists. Setting both is an error. |
 | `BACNET_POLL_INTERVAL` | `60` | Seconds between full polls (1-min freshness floor; §3.6). |
