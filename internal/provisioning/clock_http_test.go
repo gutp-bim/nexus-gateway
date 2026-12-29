@@ -136,16 +136,21 @@ func TestClockHTTPRejectsProtocolAndSnapshotErrors(t *testing.T) {
 	}
 }
 
+// handlerReachedTimeout bounds one attempt against a handler that never finishes.
+// It also covers the TLS handshake, so it must leave a loaded runner time to reach
+// the handler: at 30ms an attempt could expire first and go uncounted.
+const handlerReachedTimeout = 500 * time.Millisecond
+
 func TestClockHTTPTimeoutCancelAndRedirect(t *testing.T) {
 	var calls atomic.Int32
 	c, _ := clockHTTPMock(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); <-r.Context().Done() })
-	c.opts.Timeout = 30 * time.Millisecond
+	c.opts.Timeout = handlerReachedTimeout
 	c.opts.Attempts = 2
 	start := time.Now()
 	s, err := c.Fetch(t.Context(), "")
 	require.Error(t, err)
 	require.Nil(t, s)
-	require.Less(t, time.Since(start), time.Second)
+	require.Less(t, time.Since(start), 5*time.Second)
 	require.EqualValues(t, 2, calls.Load())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -178,7 +183,7 @@ func TestClockHTTPBodyTimeout(t *testing.T) {
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
-	c.opts.Timeout = 30 * time.Millisecond
+	c.opts.Timeout = handlerReachedTimeout
 	c.opts.Attempts = 2
 	s, err := c.Fetch(t.Context(), "")
 	require.Error(t, err)

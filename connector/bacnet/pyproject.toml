@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "BACnet → NATS JetStream connector for nexus-gateway"
 requires-python = ">=3.11"
 dependencies = [
-    "bacpypes3>=0.0.100",
+    # Bounded: 0.2.0 broke every confirmed request on a minor bump (#251). Widen it
+    # only with test_create_client_round_trips_over_udp passing on the new version.
+    "bacpypes3>=0.2.2,<0.3",
     "nats-py>=2.0",
 ]
 
