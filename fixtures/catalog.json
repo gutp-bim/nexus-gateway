@@ -3,7 +3,7 @@
     "name": "sim-connector",
     "version": "0.1.0",
     "image": "ghcr.io/gutp-bim/nexus-gateway/sim-connector",
-    "digest": "sha256:963ed4b0d1639c6ae75a1ab269abf6306a3e5371b788dd610b287c0d2530bdb6",
+    "digest": "sha256:f3e789c65439d8f2fa97fe80fd0e308cb8a4211a91d2d156e2a1780d3f25b0d6",
     "min_gateway_version": "0.1.0",
     "permissions": {
       "network": [],
