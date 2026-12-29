@@ -322,6 +322,8 @@ async def _run_cov(items, expected):
         queue.put_nowait(item)
 
     class Cov:
+        refresh_subscription_task = None
+
         def __init__(self):
             self.queue = queue
 
@@ -409,3 +411,32 @@ async def test_create_client_round_trips_over_udp():
     finally:
         await client.close()
         server.close()
+
+
+@pytest.mark.asyncio
+async def test_cov_is_requested_again_after_a_lost_renewal(monkeypatch):
+    """bacpypes3 drops a failed renewal; the subscription then lapses in silence."""
+    from bacpypes3.apdu import AbortPDU
+    from bacpypes3.service.cov import SubscriptionContextManager
+    monkeypatch.setattr("bacnet_connector.bacnet_client._COV_LAPSE_CHECK", 0.05)
+    monkeypatch.setattr("bacnet_connector.bacnet_client._COV_BACKOFF_INITIAL", 0.05)
+    requests = []
+
+    class App:
+        _cov_contexts: dict = {}
+
+        async def request(self, apdu):
+            requests.append(apdu)
+            # The second request is the renewal, about one second after the first.
+            return AbortPDU(reason="tsmTimeout") if len(requests) == 2 else None
+
+        def change_of_value(self, addr, oid, lifetime):
+            return SubscriptionContextManager(self, addr, oid, 1, False, lifetime, refresh=1.0)
+
+    task = asyncio.create_task(Bacpypes3Client(App())._cov_loop("127.0.0.1", "analogInput,0", None, 300))
+    try:
+        async with asyncio.timeout(3):
+            while len(requests) < 3:
+                await asyncio.sleep(0.01)
+    finally:
+        task.cancel()

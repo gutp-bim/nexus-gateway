@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 
-from bacnet_connector.command import ControlCommand, WriteReply, device_instance
+from bacnet_connector.command import ControlCommand, WriteReply
 from bacnet_connector.config import Config
 from bacnet_connector.connector import BACnetClient
 from bacnet_connector.write_value import WriteValueError, coerce_write_value
@@ -27,8 +28,31 @@ class WriteHandler:
     def __init__(self, cfg: Config, bacnet: BACnetClient) -> None:
         self._cfg = cfg
         self._bacnet = bacnet
-        self._point_map = {pt.local_id: pt for pt in cfg.points if not pt.release_of}
+        self._point_map = {(cfg.point_device(pt), pt.local_id): pt for pt in cfg.points if not pt.release_of}
         self._dedup: dict[str, WriteReply] = {}
+        # Writes to one Device stay in order; a dead Device does not delay the others.
+        self._locks: defaultdict[int | None, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._tasks: set[asyncio.Task] = set()
+        self._stopping = False
+
+    async def dispatch(self, msg: object) -> None:
+        """NATS callback: handle without holding up the next command.
+
+        The client awaits each callback before it delivers the next message.
+        """
+        task = asyncio.create_task(self.handle(msg))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def stop(self, grace: float) -> None:
+        """Answer every accepted command: writes in progress get ``grace`` seconds to
+        finish, and those still waiting for their Device are not started."""
+        self._stopping = True
+        if self._tasks:
+            _, late = await asyncio.wait(self._tasks, timeout=grace)
+            for task in late:
+                task.cancel()
+            await asyncio.gather(*late, return_exceptions=True)
 
     async def handle(self, msg: object) -> None:
         """Process one command message and reply via msg.respond()."""
@@ -53,19 +77,27 @@ class WriteHandler:
             return
 
         self._dedup[cmd.control_id] = None  # type: ignore[assignment]  # reserve slot
-        result = await self._execute(cmd)
+        device = self._cfg.device_of(cmd.device_ref)
+        result = WriteReply(success=False, response="device_error: connector is stopping")
+        try:
+            async with self._locks[device]:
+                if not self._stopping:
+                    result = WriteReply(success=False, response="timeout")  # if cancelled from here on
+                    result = await self._execute(cmd, device)
+        except asyncio.CancelledError:
+            pass  # stop() ran out of patience; still reply
         self._cache(cmd.control_id, result)
         await msg.respond(result.encode())  # type: ignore[union-attr]
 
-    async def _execute(self, cmd: ControlCommand) -> WriteReply:
-        pt = self._point_map.get(cmd.local_id)
-        if pt is None or not pt.writable:
+    async def _execute(self, cmd: ControlCommand, device: int | None) -> WriteReply:
+        # Object identifiers repeat across Devices: never write to another one (ADR-0012).
+        if device is None:
+            logger.warning("bacnet: refused write control_id=%s: this connector does not serve device_ref %r (%s)",
+                           cmd.control_id, cmd.device_ref, cmd.local_id)
             return WriteReply(success=False, response="not_writable")
 
-        # Object identifiers repeat across Devices: never write to another one (ADR-0012).
-        if device_instance(cmd.device_ref) not in (None, self._cfg.bacnet_device_id):
-            logger.warning("bacnet: refused write control_id=%s: %s is on device %s, this connector serves %s",
-                           cmd.control_id, cmd.local_id, cmd.device_ref, self._cfg.bacnet_device_id)
+        pt = self._point_map.get((device, cmd.local_id))
+        if pt is None or not pt.writable:
             return WriteReply(success=False, response="not_writable")
 
         priority = cmd.priority if cmd.priority > 0 else self._cfg.default_write_priority
@@ -81,8 +113,8 @@ class WriteHandler:
         try:
             await asyncio.wait_for(
                 self._bacnet.write_property(
-                    self._cfg.bacnet_address,
-                    self._cfg.bacnet_device_id,
+                    self._cfg.address_of(device),
+                    device,
                     cmd.local_id,
                     "presentValue",
                     value,
@@ -109,7 +141,13 @@ class WriteHandler:
             return WriteReply(success=False, response=f"device_error: {exc}")
 
     def _cache(self, control_id: str, result: WriteReply) -> None:
+        # Re-insert at the end: the slot was reserved on arrival, and a slow write must not
+        # be the next to go once it finishes.
+        self._dedup.pop(control_id, None)
         if len(self._dedup) >= _DEDUP_MAX:
-            # Evict the oldest entry (insertion-ordered dict, Python 3.7+)
-            del self._dedup[next(iter(self._dedup))]
+            # Evict the oldest finished entry (insertion-ordered dict). One still in
+            # progress (None) must stay, or a retry would write a second time.
+            oldest = next((key for key, reply in self._dedup.items() if reply is not None), None)
+            if oldest is not None:
+                del self._dedup[oldest]
         self._dedup[control_id] = result

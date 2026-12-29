@@ -17,7 +17,7 @@ const anyDevice = -1
 // nothing about the Device (ADR-0012).
 func deviceInstance(ref string) int {
 	n, err := strconv.ParseUint(strings.TrimSpace(ref), 10, 32)
-	if err != nil || n > 4194303 {
+	if err != nil || n > 4194302 { // 4194303 is the wildcard
 		return anyDevice
 	}
 	return int(n)

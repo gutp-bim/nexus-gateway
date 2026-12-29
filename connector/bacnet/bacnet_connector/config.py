@@ -11,6 +11,10 @@ import hashlib
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from bacpypes3.pdu import Address
+
+from bacnet_connector.command import device_instance
+
 
 class ConfigError(ValueError):
     """A configuration problem worded for an operator (no traceback needed).
@@ -72,6 +76,56 @@ def _load_points() -> list[PointConfig]:
     return _parse_points(raw, "BACNET_POINTS_FILE")
 
 
+# IP[:port], or network:station with the station's IP[:port], MAC or MS/TP number.
+_IP_STATION = r"(\d+(?:\.\d+){3})(?::(\d+))?"
+_STATION = re.compile(rf"{_IP_STATION}|\d+:(?:{_IP_STATION}|0x(?:[0-9A-Fa-f]{{2}})+|\d+)")
+
+
+def _parse_devices(raw: str, local_address: str) -> dict[int, str]:
+    """Parse BACNET_DEVICES, the static Device instance to address table (ADR-0012).
+
+    Host names are refused: resolving one blocks every Device's polling, and one
+    missing DNS record would take the others down.
+    """
+    def pairs(items: list) -> dict:
+        if len({key for key, _ in items}) != len(items):
+            raise ConfigError("BACNET_DEVICES: a Device instance is listed twice")
+        return dict(items)
+
+    try:
+        table = json.loads(raw, object_pairs_hook=pairs)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"BACNET_DEVICES: invalid JSON: {exc}") from None
+    if not isinstance(table, dict) or not table:
+        raise ConfigError("BACNET_DEVICES: must be a non-empty JSON object of Device instance to address")
+    devices: dict[int, str] = {}
+    addresses: dict[str, int] = {}
+    for key, address in table.items():
+        device = device_instance(key)
+        if device is None or device in devices:
+            raise ConfigError(f"BACNET_DEVICES: {key!r} is not a Device instance, or is listed twice")
+        try:
+            match = _STATION.fullmatch(address) if isinstance(address, str) else None
+            if not match:
+                raise ValueError("expected IP[:port] or network:station")
+            if ip := match[1] or match[3]:
+                port = int(match[2] or match[4] or 47808)
+                if not 1 <= port <= 65535 or ip in ("0.0.0.0", "255.255.255.255"):
+                    raise ValueError("not the address of one station")
+            target = Address(address)
+            if target.is_remotestation and "/" not in local_address:
+                raise ValueError("a routed Device needs BACNET_LOCAL_ADDRESS with a network mask, "
+                                 "e.g. 192.0.2.5/24, to find its router by broadcast")
+        except ValueError as exc:
+            raise ConfigError(f"BACNET_DEVICES[{key}]: invalid address {address!r}: {exc}") from None
+        # Two Devices at one address would be one device read under two names.
+        other = addresses.setdefault(str(target), device)
+        if other != device:
+            raise ConfigError(f"BACNET_DEVICES: Devices {other} and {device} have the same address {address!r}")
+        devices[device] = address
+    return devices
+
+
 def _parse_points(raw: str, source: str = "BACNET_POINTS") -> list[PointConfig]:
     """Parse point JSON, naming its source and the offending index/key on failure."""
     try:
@@ -123,7 +177,7 @@ def _parse_points(raw: str, source: str = "BACNET_POINTS") -> list[PointConfig]:
 @dataclass
 class PointConfig:
     local_id: str        # BACnet native address: "<objtype>,<instance>" e.g. "analogInput,0"
-    device_ref: str      # opaque device reference for the Normalizer
+    device_ref: str      # Device instance; free text is allowed while there is only one Device
     unit: str = ""       # engineering unit, e.g. "degC"
     writable: bool = False
     release_of: str | None = None
@@ -168,6 +222,28 @@ class Config:
     managed_session: str = ""
     native_hash: str = ""
     nats_auth_file: str = ""
+    # Device instance -> address, when one connector serves several Devices. Empty means
+    # the single Device given by bacnet_address and bacnet_device_id.
+    devices: dict[int, str] = field(default_factory=dict)
+
+    def device_of(self, device_ref: str) -> int | None:
+        """The served Device that a reference names; None if it names none of them.
+
+        With a single Device, free text is taken to mean that one (ADR-0012).
+        """
+        device = device_instance(device_ref)
+        if self.devices:
+            return device if device in self.devices else None
+        return self.bacnet_device_id if device in (None, self.bacnet_device_id) else None
+
+    def point_device(self, pt: PointConfig) -> int:
+        """The Device a configured point is read from."""
+        if self.devices:
+            return int(pt.device_ref)
+        return self.bacnet_device_id
+
+    def address_of(self, device: int) -> str:
+        return self.devices[device] if self.devices else self.bacnet_address
 
     def nats_auth_options(self) -> dict:
         """Read only the producer's mounted secret; never format its contents."""
@@ -252,6 +328,17 @@ class Config:
             raise ConfigError(f"BACNET_DEFAULT_WRITE_PRIORITY must be 1–16, got {self.default_write_priority}")
         if self.write_timeout <= 0:
             raise ConfigError(f"BACNET_WRITE_TIMEOUT must be positive, got {self.write_timeout}")
+        if self.devices:
+            seen = set()
+            for pt in self.points:
+                if pt.release_of:
+                    continue
+                device = self.device_of(pt.device_ref)
+                if device is None:
+                    raise ConfigError(f"point {pt.local_id!r}: device_ref {pt.device_ref!r} is not in BACNET_DEVICES")
+                if (device, pt.local_id) in seen:
+                    raise ConfigError(f"point {pt.local_id!r} is listed twice for Device {device}")
+                seen.add((device, pt.local_id))
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -262,11 +349,18 @@ class Config:
         it and exits non-zero without a traceback. Mirrors the MQTT connector's
         startup validation.
         """
+        raw_devices = os.environ.get("BACNET_DEVICES", "")
+        devices = _parse_devices(raw_devices, os.environ.get("BACNET_LOCAL_ADDRESS", "")) if raw_devices else {}
+        if devices:
+            for key in ("BACNET_ADDRESS", "BACNET_DEVICE_ID", "BACNET_CLOCK_CONFIG_FILE"):
+                if os.environ.get(key):
+                    raise ConfigError(f"BACNET_DEVICES cannot be combined with {key}")
         cfg = cls(
             connector_id=_require("CONNECTOR_ID"),
             nats_url=os.environ.get("NATS_URL", "nats://localhost:4222"),
-            bacnet_address=_require("BACNET_ADDRESS"),
-            bacnet_device_id=_require_int("BACNET_DEVICE_ID"),
+            bacnet_address="" if devices else _require("BACNET_ADDRESS"),
+            bacnet_device_id=-1 if devices else _require_int("BACNET_DEVICE_ID"),
+            devices=devices,
             points=_load_points(),
             poll_interval=_env_float("BACNET_POLL_INTERVAL", "60"),
             local_address=os.environ.get("BACNET_LOCAL_ADDRESS", "0.0.0.0"),

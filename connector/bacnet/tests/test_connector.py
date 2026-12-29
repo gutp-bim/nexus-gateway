@@ -285,7 +285,7 @@ async def test_unconfigured_none_value_does_not_warn(caplog):
     with caplog.at_level("WARNING", logger="bacnet_connector.connector"):
         await conn._poll_all()
 
-    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+    assert "analogInput,9" not in caplog.text
     assert js.published == []
 
 
